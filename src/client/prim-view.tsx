@@ -48,7 +48,7 @@ function renderPrim(p: Prim, values: Values, key: number): ReactNode {
     case 'line': {
       const stroke = hot === true ? hotColor : (hot === false ? coldColor(resolveColor(p.stroke)) ?? COLD : resolveColor(p.stroke) ?? COLD)
       const marker = p.arrow ? h(Arrow, { key: 'a', id: `${key}`, dir: p.arrow, color: stroke }) : null
-      return h('g', { key }, marker, h('line', { opacity, x1: p.x1, y1: p.y1, x2: p.x2, y2: p.y2, stroke, strokeWidth: p.sw ?? 1.5, strokeDasharray: p.dash, markerEnd: p.arrow === 'end' || p.arrow === 'both' ? `url(#ar${key})` : undefined, markerStart: p.arrow === 'start' || p.arrow === 'both' ? `url(#ars${key})` : undefined }))
+      return h('g', { key }, marker, h('line', { opacity, fill: 'none', x1: p.x1, y1: p.y1, x2: p.x2, y2: p.y2, stroke, strokeWidth: p.sw ?? 1.5, strokeDasharray: p.dash, markerEnd: p.arrow === 'end' || p.arrow === 'both' ? `url(#ar${key})` : undefined, markerStart: p.arrow === 'start' || p.arrow === 'both' ? `url(#ars${key})` : undefined }))
     }
     case 'path': {
       const stroke = hot === true ? hotColor : (hot === false ? coldColor(resolveColor(p.stroke)) ?? COLD : resolveColor(p.stroke) ?? COLD)

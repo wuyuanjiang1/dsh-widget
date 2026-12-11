@@ -46,7 +46,10 @@ t('拒绝: 原语 401 个', !validatePrims(many).ok)
 t('通过: 原语 400 个', validatePrims(many.slice(0, 400)).ok)
 
 // 颜色解析
-t('颜色 token → var', resolveColor('primary')!.startsWith('var(--dsw-alias-primary'))
+t('颜色 token → var（用 DSH 真实 token 名）', resolveColor('primary')!.startsWith('var(--dsw-alias-button-info-fill'))
+t('text token 指向 label-primary', resolveColor('text')!.startsWith('var(--dsw-alias-label-primary'))
+t('surface token 指向 bg-layer-1', resolveColor('surface')!.startsWith('var(--dsw-alias-bg-layer-1'))
+t('未定义 token 返回 undefined', resolveColor('rainbow') === undefined)
 t('颜色 hex 原样', resolveColor('#ff8800') === '#ff8800')
 console.log(`\n${pass} passed, ${fail} failed`)
 process.exit(fail ? 1 : 0)

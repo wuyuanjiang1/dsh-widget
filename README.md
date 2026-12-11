@@ -67,6 +67,14 @@ dsh plugin --profile desktop add /path/to/dsh-widget
 {"type":"program","width":600,"height":400,...}
 ```
 
+## 颜色跟着 DSH 主题走
+
+卡片的文字、边框、底色、强调色全部走 DSH 的 CSS 变量，**切换明暗主题自动跟随**，不用你调：
+
+![浅色与深色](docs/shots/theme-compare.png)
+
+模型写 `"stroke":"primary"` 这种语义色名就行，具体色值由渲染器按当前主题解析。
+
 ## 细节
 
 ### 支持哪些类型

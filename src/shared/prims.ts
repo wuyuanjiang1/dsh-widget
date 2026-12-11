@@ -183,8 +183,17 @@ export function validatePrims(raw: unknown): PrimResult {
 /* ---------------- 颜色解析 ---------------- */
 
 const TOKEN_VAR: Record<string, string> = {
-  primary: '--dsw-alias-primary', text: '--dsw-alias-text', muted: '--dsw-alias-text-muted', border: '--dsw-alias-border',
-  surface: '--dsw-alias-surface', surface2: '--dsw-alias-surface-2', danger: '--dsw-alias-danger', success: '--dsw-alias-success', warning: '--dsw-alias-warning', accent: '--dsw-alias-accent', bg: '--dsw-alias-background',
+  primary: '--dsw-alias-button-info-fill',
+  text: '--dsw-alias-label-primary',
+  muted: '--dsw-alias-label-secondary',
+  border: '--dsw-alias-border-l2',
+  surface: '--dsw-alias-bg-layer-1',
+  surface2: '--dsw-alias-bg-layer-2',
+  danger: '--dsw-static-red-500',
+  success: '--dsw-static-green-500',
+  warning: '--dsw-static-amber-500',
+  accent: '--dsw-alias-button-info-fill',
+  bg: '--dsw-alias-bg-base',
 }
 const TOKEN_FALLBACK: Record<string, string> = {
   primary: '#4d6bfe', text: '#1f2328', muted: '#6b7280', border: '#d4d7dc', surface: '#ffffff', surface2: '#f3f4f6', danger: '#d5484a', success: '#2fa36b', warning: '#e0902a', accent: '#4d6bfe', bg: '#ffffff',
