@@ -78,17 +78,53 @@ function frontmatterField(head: string, key: string): string | undefined {
   return line?.slice(key.length + 1).trim()
 }
 
+/**
+ * 归一化换行与 BOM。
+ *
+ * 必须做：git 在 Windows（core.autocrlf=true）和 pnpm 从 git 装包时，检出会带上 CRLF，
+ * 于是 `---\n` 判断为假、frontmatter 解析失败。这不是安装问题，是换行符问题。
+ */
+function normalizeText(raw: string): string {
+  return raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
+}
+
+export type SkillMeta = { description: string; content: string; ok: boolean; reason?: string }
+
+/**
+ * 解析 SKILL.md：**永不抛异常**。
+ * 解析失败也要把正文交出去——技能照常可读，只是描述降级成首行，
+ * 这样 inject 回调不会因为一个坏文件把整个 provider 干掉。
+ */
+export function parseSkillFile(raw: string): SkillMeta {
+  const text = normalizeText(raw)
+  const match = /^---\n([\s\S]*?)\n---\n?/.exec(text)
+  if (match === null) {
+    const firstLine = text.split('\n').find((l) => l.trim() !== '') ?? SKILL_NAME
+    return { description: firstLine.trim().slice(0, 200), content: text, ok: false, reason: 'frontmatter 缺失' }
+  }
+  const description = frontmatterField(match[1] ?? '', 'description')
+  return {
+    description: description ?? SKILL_NAME,
+    content: text.slice(match[0].length),
+    ok: description !== undefined,
+    reason: description === undefined ? 'frontmatter 缺少 description' : undefined,
+  }
+}
+
 /** 把 SKILL.md 作为 bundled skill 提供给当前 profile 的所有会话。 */
 function widgetSkillProvider() {
   const path = skillPath()
-  const raw = readFileSync(path, 'utf8')
-  const end = raw.indexOf('\n---\n', 4)
-  if (!raw.startsWith('---\n') || end < 0) throw new Error('widget SKILL.md frontmatter 非法')
-  const description = frontmatterField(raw.slice(4, end), 'description')
-  if (description === undefined) throw new Error('widget SKILL.md 缺少 description')
+  let meta: SkillMeta
+  try {
+    meta = parseSkillFile(readFileSync(path, 'utf8'))
+  } catch (error) {
+    // 文件读不到也不该炸掉 inject：给一个空 provider，其他插件照常工作
+    const reason = error instanceof Error ? error.message : String(error)
+    return { name: SKILL_PROVIDER, list: () => Promise.resolve([]), get: () => Promise.resolve(null), reason }
+  }
   const base = {
     name: SKILL_NAME,
-    description,
+    description: meta.description,
     invocation: SKILL_INVOCATION,
     source: 'bundled' as const,
     provider: SKILL_PROVIDER,
@@ -98,7 +134,7 @@ function widgetSkillProvider() {
   return {
     name: SKILL_PROVIDER,
     list: () => Promise.resolve([{ ...base, rank: SKILL_RANK, locator: path }]),
-    get: () => Promise.resolve({ ...base, content: raw.slice(end + 5) }),
+    get: () => Promise.resolve({ ...base, content: meta.content }),
   }
 }
 
