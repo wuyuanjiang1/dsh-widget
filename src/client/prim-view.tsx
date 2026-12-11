@@ -164,6 +164,18 @@ export function PrimView({ prims, state, graph, controls = true, bare = false, c
       frozenRef.current = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
     }
   }
+  // 文本里出现 NaN/undefined/Infinity —— 模型算错时最常见的表现，提示但不阻塞渲染
+  const badText = useMemo(() => {
+    const hits = new Set<string>()
+    const walk = (list: Prim[]): void => {
+      for (const q of list) {
+        if (q.p === 'text' && /NaN|undefined|Infinity/.test(q.t)) hits.add(q.t.slice(0, 20))
+        else if (q.p === 'g') walk(q.items)
+      }
+    }
+    walk(prims)
+    return hits.size === 0 ? null : [...hits].slice(0, 2).join('；')
+  }, [prims])
   const bb = frozenRef.current
   useLayoutEffect(() => {
     if (declared !== null || lockedH !== null) return
@@ -182,10 +194,11 @@ export function PrimView({ prims, state, graph, controls = true, bare = false, c
     if (graph !== undefined && graph.nodes.some((n) => n.id === bind && n.gate === undefined)) setGateIn((s) => ({ ...s, [bind]: s[bind] === 1 ? 0 : 1 }))
   }
   return h('div', { className: bare ? 'wt-bare' : 'wt-root' },
-    h('svg', { ref: svgRef, className: 'wt-prims', preserveAspectRatio: 'xMidYMid meet', style: natural ? { width: `${Math.ceil(bb.w)}px`, height: `${Math.ceil(bb.h)}px` } : (declared !== null ? { aspectRatio: `${bb.w} / ${bb.h}`, height: 'auto' } : { height: lockedH ?? undefined }), viewBox: `${bb.x} ${bb.y} ${bb.w} ${bb.h}`, role: 'img', onClick: graph !== undefined && graph.nodes.some((n) => n.gate !== undefined) ? onSvgClick : undefined },
+    h('svg', { ref: svgRef, className: 'wt-prims', preserveAspectRatio: 'xMidYMid meet', style: natural ? { width: `${Math.ceil(bb.w)}px`, height: `${Math.ceil(bb.h)}px`, maxWidth: 'none' } : (declared !== null ? { aspectRatio: `${bb.w} / ${bb.h}`, height: 'auto' } : { height: lockedH ?? undefined }), viewBox: `${bb.x} ${bb.y} ${bb.w} ${bb.h}`, role: 'img', onClick: graph !== undefined && graph.nodes.some((n) => n.gate !== undefined) ? onSvgClick : undefined },
       prims.map((p, i) => h('g', { key: i, 'data-bind': p.bind ?? undefined }, renderPrim(p, values, i)))),
     controls && st?.ok && st.spec.controls.length ? h('div', { className: 'wt-controls' }, st.spec.controls.map((c) => h(Control, { key: c.id, c, value: ctrl[c.id], onChange: (v) => setCtrl((s) => ({ ...s, [c.id]: v })) }))) : null,
-    h('div', { className: 'wt-tag' }, `widget ${BUILD_TAG}`),
+    badText !== null ? h('div', { className: 'wt-warn wt-nan-warn' }, `数值异常：${badText}`) : null,
+    bare ? null : h('div', { className: 'wt-tag' }, `widget ${BUILD_TAG}`),
   )
 }
 
@@ -206,5 +219,12 @@ function Control({ c, value, onChange }: { c: import('../shared/state.ts').Contr
 
 export function GraphView({ spec, onAction }: { spec: GraphSpec; onAction: (a: string, p: Record<string, unknown>) => void }) {
   const compiled = useMemo(() => compileGraph(spec), [spec])
-  return h(PrimView, { prims: compiled.prims, state: spec.state, graph: spec })
+  // 宽度超过卡片就按自然尺寸渲染 + 横向滚动，避免整张缩到看不清
+  // 缩放比低于 0.75 时字号就小到看不清了 —— 宁可横向滚动也不缩
+  const wide = useMemo(() => {
+    const b = bounds(compiled.prims)
+    const scale = Math.min(1, 520 / Math.max(1, b.w))
+    return scale < 0.75 || spec.nodes.length > 12
+  }, [compiled, spec.nodes.length])
+  return h(PrimView, { prims: compiled.prims, state: spec.state, graph: spec, natural: wide })
 }

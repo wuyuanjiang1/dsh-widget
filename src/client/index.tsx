@@ -24,6 +24,7 @@ import { validatePrims } from '../shared/prims.ts'
 import { validateProgram, type Program } from '../shared/program.ts'
 import { parseFirstJson } from '../shared/loose-json.ts'
 import { CircuitView, PlotView, CardView, Diagnostic, GraphView, PrimView, ProgramView } from './views.tsx'
+import { MathView } from './math-view.tsx'
 import { cssWithLogic as css, tagCss } from './styles.ts'
 
 const MOUNT_ATTR = 'data-widget-mounted'
@@ -32,7 +33,7 @@ const SKIP_ATTR = 'data-widget-skip'
 const CODE_SELECTORS = '.md-code-block, .code-block, .code-block-small'
 /** 宿主对"无语言/未知语言"代码块显示的通用文案（展示文案不是语义，只用于判定"没有暴露语言"）。 */
 const GENERIC_LABEL = /^(code block|code|代码块|代码|ブロック|codeblok|bloc de code|código|код)$/i
-const TYPES = new Set(['circuit', 'plot', 'card', 'graph', 'prims', 'program'])
+const TYPES = new Set(['circuit', 'plot', 'card', 'graph', 'prims', 'program', 'math'])
 
 /** 宿主代码块横幅语言：叶子元素、在 pre 之外、文本恰好是语言名。 */
 function domLangOf(block: Element): string | null {
@@ -105,14 +106,28 @@ function mount(block: HTMLElement, send: ActionHandler, outcome: { widget: Widge
   const root: Root = createRoot(host)
   const onAction = (action: string, payload: Record<string, unknown>) => send(sessionIdOf(block), action, payload)
   const tree = (node: ReactNode) => h('div', null, h('style', null, css + tagCss), node)
+  // 渲染阶段抛异常也要让用户看见原因，而不是留一个空壳
+  const safeRender = (node: ReactNode): void => {
+    try { root.render(tree(node)) } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error)
+      root.render(tree(h('div', { className: 'wt-diag' }, `widget 渲染异常：${msg}`)))
+    }
+  }
   if ('widget' in outcome) {
     const w = outcome.widget
-    root.render(tree(w.type === 'circuit' ? h(CircuitView, { spec: w, onAction }) : w.type === 'plot' ? h(PlotView, { spec: w }) : w.type === 'program' ? h(ProgramView, { spec: w as unknown as Program }) : w.type === 'graph' ? h(GraphView, { spec: w as unknown as GraphSpec, onAction }) : w.type === 'prims' ? h(PrimView, { prims: (w as unknown as { prims: import('../shared/prims.ts').Prim[] }).prims, state: (w as unknown as { state?: unknown }).state }) : h(CardView, { spec: w, onAction })))
+    safeRender(
+      w.type === 'math' ? h(MathView, { latex: (w as unknown as { latex: string }).latex, display: (w as unknown as { display?: boolean }).display !== false })
+      : w.type === 'circuit' ? h(CircuitView, { spec: w, onAction })
+      : w.type === 'plot' ? h(PlotView, { spec: w })
+      : w.type === 'program' ? h(ProgramView, { spec: w as unknown as Program })
+      : w.type === 'graph' ? h(GraphView, { spec: w as unknown as GraphSpec, onAction })
+      : w.type === 'prims' ? h(PrimView, { prims: (w as unknown as { prims: import('../shared/prims.ts').Prim[] }).prims, state: (w as unknown as { state?: unknown }).state })
+      : h(CardView, { spec: w, onAction }))
     block.setAttribute('data-widget-hidden', '1')
     block.style.display = 'none'
   } else {
     // 可识别但不合规：在原代码块上方显示诊断，原文保留
-    root.render(tree(h(Diagnostic, { error: outcome.error })))
+    safeRender(h(Diagnostic, { error: outcome.error }))
   }
   block.parentElement?.insertBefore(host, block)
   ;(host as Element & { _root?: Root })._root = root

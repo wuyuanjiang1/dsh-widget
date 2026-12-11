@@ -14,7 +14,7 @@
  */
 
 export type ProgramParam = { name: string; value: number; min: number; max: number; step?: number; label?: string }
-export type Program = { type: 'program'; title?: string; src: string; timeoutMs: number; params: ProgramParam[]; state?: unknown; width?: number; height?: number }
+export type Program = { type: 'program'; title?: string; src: string; timeoutMs: number; params: ProgramParam[]; state?: unknown; width?: number; height?: number; note?: string }
 
 export const PROGRAM_LIMITS = { src: 8000, timeoutMin: 200, timeoutMax: 5000, timeoutDefault: 2000, outBytes: 300000 } as const
 
@@ -24,7 +24,7 @@ export function validateProgram(raw: unknown): ProgramResult {
   const fail = (e: string): ProgramResult => ({ ok: false, error: e })
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return fail('program 必须是对象')
   const o = raw as Record<string, unknown>
-  for (const k of Object.keys(o)) if (!['type', 'title', 'src', 'timeoutMs', 'params', 'state', 'width', 'height'].includes(k)) return fail(`program: 未知字段 "${k}"`)
+  for (const k of Object.keys(o)) if (!['type', 'title', 'src', 'timeoutMs', 'params', 'state', 'width', 'height', 'note'].includes(k)) return fail(`program: 未知字段 "${k}"`)
   if (typeof o.src !== 'string') return fail('program.src 必须是字符串')
   const src = o.src.trim()
   if (src.length < 1) return fail('program.src 不能为空')
@@ -70,5 +70,7 @@ export function validateProgram(raw: unknown): ProgramResult {
     if (typeof h !== 'number' || !Number.isFinite(h) || h < 160 || h > 900) return fail('program.height 需要 160–900')
     height = Math.round(h)
   }
-  return { ok: true, program: { type: 'program', title, src, timeoutMs, params, state: o.state, width, height } }
+  const note = o.note === undefined ? undefined : (typeof o.note === 'string' && o.note.length <= 160 ? o.note : null)
+  if (note === null) return fail('program.note 需要 ≤160 字符')
+  return { ok: true, program: { type: 'program', title, src, timeoutMs, params, state: o.state, width, height, note } }
 }

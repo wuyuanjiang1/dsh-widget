@@ -8,6 +8,7 @@ import { compileExprDiag, evalLogic } from '../shared/protocol.ts'
 import { validatePrims } from '../shared/prims.ts'
 import { jsExprToTex } from '../shared/tex.ts'
 import { PrimView } from './prim-view.tsx'
+import { MathView } from './math-view.tsx'
 
 /* ---------------- circuit ---------------- */
 
@@ -123,7 +124,7 @@ export function PlotView({ spec }: { spec: Plot }) {
   const fmt = (n: number) => (Math.abs(n) >= 100 || (Math.abs(n) < 0.01 && n !== 0) ? n.toExponential(1) : +n.toFixed(3) + '')
   return h('div', { className: 'wt-root' },
     spec.title ? h('div', { className: 'wt-title' }, spec.title) : null,
-    h(Formula, { tex: (spec as { formula?: string }).formula ?? `y = ${jsExprToTex(spec.expr)}` }),
+    h(MathView, { latex: (spec as { formula?: string }).formula ?? `y = ${jsExprToTex(spec.expr)}`, display: true }),
     h('svg', { className: 'wt-plot', preserveAspectRatio: 'xMidYMid meet', style: { height: plotH }, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `函数图 y = ${spec.expr}` },
       ticks(pts.yMin, pts.yMax).map((y) => h('line', { key: `gy${y}`, className: 'grid', x1: PL, x2: W - PR, y1: pts.sy(y), y2: pts.sy(y) })),
       ticks(spec.xMin, spec.xMax).map((x) => h('line', { key: `gx${x}`, className: 'grid', x1: pts.sx(x), x2: pts.sx(x), y1: PT, y2: H - PB })),

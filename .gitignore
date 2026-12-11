@@ -3,3 +3,6 @@ node_modules/
 .DS_Store
 test/rig/dist/
 test/rig/_*.html
+docs/shots/_*.png
+docs/shots/_*.json
+test/rig/_*.html

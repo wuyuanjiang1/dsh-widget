@@ -151,9 +151,12 @@ function walk(raw: unknown, depth: number, at: string, out: Prim[]): string | nu
       out.push({ p, d: o.d as string, stroke: stroke ?? undefined, fill: fill ?? undefined, sw: sw ?? undefined, dash, arrow, bind, ...onOff, opacity: opacity ?? undefined }); return null
     }
     case 'polygon': {
-      if (!Array.isArray(o.pts) || o.pts.length < 6 || o.pts.length > PRIM_LIMITS.ptsCount * 2 || o.pts.length % 2 !== 0) return `${at}: polygon.pts 需要 3–${PRIM_LIMITS.ptsCount} 个点对`
+      // 宽容：既收数组 [x,y,x,y]，也收字符串 "60,44 470,44 500,90"
+      const rawPts: unknown[] | null = Array.isArray(o.pts) ? o.pts
+        : (typeof o.pts === 'string' ? (o.pts.match(/-?\d+\.?\d*/g) ?? []).map(Number) : null)
+      if (rawPts === null || rawPts.length < 6 || rawPts.length > PRIM_LIMITS.ptsCount * 2 || rawPts.length % 2 !== 0) return `${at}: polygon.pts 需要 3–${PRIM_LIMITS.ptsCount} 个点对`
       const pts: number[] = []
-      for (let i = 0; i < o.pts.length; i++) { const v = normNum(o.pts[i], `${at}.pts[${i}]`, { min: -PRIM_LIMITS.coord, max: PRIM_LIMITS.coord }); if (isErr(v)) return v.err; if (v === null) return `${at}.pts[${i}] 缺失`; pts.push(v) }
+      for (let i = 0; i < rawPts.length; i++) { const v = normNum(rawPts[i], `${at}.pts[${i}]`, { min: -PRIM_LIMITS.coord, max: PRIM_LIMITS.coord }); if (isErr(v)) return v.err; if (v === null) return `${at}.pts[${i}] 缺失`; pts.push(v) }
       out.push({ p, pts, stroke: stroke ?? undefined, fill: fill ?? undefined, sw: sw ?? undefined, dash, bind, ...onOff, opacity: opacity ?? undefined }); return null
     }
     case 'tex': {

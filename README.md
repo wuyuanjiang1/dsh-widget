@@ -69,14 +69,21 @@ dsh plugin --profile desktop add /path/to/dsh-widget
 
 ## 公式用 LaTeX 排
 
-图表里的公式是**真排版**（分数、根号、上下标），不是一行代码：
+公式交给 KaTeX，模型只写 LaTeX 源码：
 
 | | |
 |---|---|
-| ![LaTeX 公式](docs/shots/latex-plot.png) | ![任意位置](docs/shots/latex-prims.png) |
-| `plot` 写 `formula` 就显示公式 | 任意位置都能插 `tex` 原语 |
+| ![传递函数](docs/shots/math-transfer.png) | ![矩阵](docs/shots/math-matrix.png) |
+| 传递函数、绝对值、根号 | 旋转矩阵 |
+| ![分段函数](docs/shots/math-piecewise.png) | ![曲线配公式](docs/shots/math-plot.png) |
+| 分段函数 + 积分 | 曲线和公式同步 |
 
-没有引入 KaTeX / MathJax——它们要外部 CSS 和字体文件，插件离线跑不起来。这里是自己写的最小 TeX 排版器，输出 SVG 原语，字号、颜色跟着主题走。
+```json
+{"type":"math","latex":"\\left|H(j\\omega)\\right|=\\frac{\\omega RC}{\\sqrt{1+(\\omega RC)^2}}"}
+```
+
+用 **KaTeX 的 MathML 输出**，不是它默认的 HTML+CSS：这样不用带 60 个字体文件，
+颜色直接继承主题，包体积也可控（client bundle 80KB → 349KB）。
 
 ## 颜色跟着 DSH 主题走
 

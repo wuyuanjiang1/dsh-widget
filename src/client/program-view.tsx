@@ -109,6 +109,7 @@ export function ProgramView({ spec }: { spec: Program }) {
   const widthStyle = spec.width !== undefined ? { maxWidth: spec.width + 'px' } : undefined
   return h('div', { className: 'wt-root', style: widthStyle },
     spec.title ? h('div', { className: 'wt-title' }, spec.title) : null,
+    spec.note !== undefined ? h('div', { className: 'wt-sub' }, spec.note) : null,
     prims !== null ? h(PrimView, { prims, state: spec.state, controls: false, bare: true, canvas: { width: spec.width, height: spec.height } }) : null,
     stateError !== null ? h('div', { className: 'wt-warn' }, `控件未生效（state 校验失败）：${stateError}`) : null,
     dropped !== null && dropped.length > 0 ? h('div', { className: 'wt-warn' },

@@ -68,6 +68,7 @@ description: 只要回答里要出现曲线/分布/波形/时序/流程/结构/�
 - `nodes[].shape`：`rect|round|pill|circle|diamond|text|icon`；或 `{"custom":"M0,0 H40 L20,30 Z","w":40,"h":30}`
 - 门符号：`"gate":"and|or|nand|nor|xor|xnor|not|buf|mux"`（画 IEEE 符号，入边数要合法；自动门级仿真，点输入节点翻电平）
 - `edges[]`：`from/to/slot?/label?/dashed?/arrow?`
+- **边标签要短**：`edges[].label` 控制在 6 个字以内（"是/否""通过/驳回"），长句子放节点里；标签太长会挤在节点边框上
 
 ### prims
 ```json
@@ -84,7 +85,20 @@ description: 只要回答里要出现曲线/分布/波形/时序/流程/结构/�
 - `plot` 想显示真公式时加 `"formula":"H(f)=\\frac{1}{\\sqrt{1+(f/f_c)^2}}"`；不写就显示 `y = expr`
 - **画布尺寸由你定**：写 `"width": 240–900, "height": 160–900` 时，坐标系就是 `0 0 width height`（内容别画出去，否则会被裁）；不写就按内容的固有包围盒自适应。两种情况下坐标系都在首帧冻结，**切换控件、加减标注都不会让图跳动**
 - **坐标必须先过滤非有限值**：`sin(x)/x` 在 x=0、`sqrt(负数)`、`log(0)` 都会产出 `NaN`/`Infinity`，写进 `path.d` 会让整张卡失败。循环里加一句 `if (!isFinite(y)) continue;`
+- **显示数值前先校验**：凡是把计算结果拼进 `text` 的，先判断 `if (!isFinite(v)) v = 0`；凡是查表拿到的值，先判断 `if (v === undefined) v = 0`。否则卡片上会出现 `NaN` 或 `undefined` —— 用户看到的是"算错了"，比不画更糟
 - 上限：400 个原语、坐标 ≤10000、`path.d` ≤600 字符（约 40–60 个点）
+
+### math（LaTeX 公式）
+
+公式**不要自己用 text 画**，交给渲染器（KaTeX）：
+
+```json
+{"type":"math","title":"传递函数","latex":"\\left|H(j\\omega)\\right|=\\frac{\\omega RC}{\\sqrt{1+(\\omega RC)^2}}"}
+```
+
+支持矩阵、分段函数、积分、求和等完整 LaTeX。`"display": false` 可排行内公式。
+
+`plot` 想显示公式时加 `"formula":"H(f)=\\frac{1}{\\sqrt{1+(f/f_c)^2}}"`，不写就显示 `y = expr`。
 
 ### program（循环/公式生成）
 ```json

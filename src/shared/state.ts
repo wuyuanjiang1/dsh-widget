@@ -43,7 +43,7 @@ export function validateState(raw: unknown): StateResult {
     const r = c as Record<string, unknown>
     const id = typeof r.id === 'string' && ID.test(r.id) ? r.id : null; if (id === null) return fail(`controls[${i}].id 非法`)
     if (ids.has(id)) return fail(`controls[${i}].id 重复`); ids.add(id)
-    const label = r.label === undefined ? undefined : (typeof r.label === 'string' && r.label.length <= 24 ? r.label : null); if (label === null) return fail(`controls[${i}].label 过长`)
+    const label = r.label === undefined ? undefined : (typeof r.label === 'string' && r.label.length <= 40 ? r.label : null); if (label === null) return fail(`controls[${i}].label 过长`)
     const kind = r.kind
     const allowed = kind === 'switch' ? ['id', 'kind', 'label', 'value']
       : kind === 'slider' ? ['id', 'kind', 'label', 'value', 'min', 'max', 'step']

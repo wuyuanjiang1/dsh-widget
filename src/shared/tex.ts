@@ -174,11 +174,68 @@ function readRawGroup(tokens: string[], pos: { i: number }): string {
   return out
 }
 
+/**
+ * 平移路径：`path.d` 是字符串，坐标烤在里面，必须自己解析。
+ * 每个命令的参数形状不同（H/V 单值、A 只有最后一对是坐标），所以要按命令表处理。
+ */
+const PATH_ARITY: Record<string, { pairs: number; singles: number; arc?: boolean }> = {
+  M: { pairs: 1, singles: 0 }, L: { pairs: 1, singles: 0 }, T: { pairs: 1, singles: 0 },
+  C: { pairs: 3, singles: 0 }, S: { pairs: 2, singles: 0 }, Q: { pairs: 2, singles: 0 },
+  H: { pairs: 0, singles: 1 }, V: { pairs: 0, singles: 1 },
+  A: { pairs: 1, singles: 5, arc: true },
+  Z: { pairs: 0, singles: 0 },
+}
+
+function offsetPathD(d: string, dx: number, dy: number): string {
+  if (dx === 0 && dy === 0) return d
+  const out: string[] = []
+  const re = /([MLHVCSQTAZmlhvcsqtaz])|(-?\d*\.?\d+(?:e[-+]?\d+)?)/g
+  let cmd = ''
+  let buf: string[] = []
+  const flush = (): void => {
+    if (buf.length === 0) return
+    const spec = PATH_ARITY[cmd.toUpperCase()]
+    if (spec === undefined) { out.push(cmd + buf.join(' ')); buf = []; return }
+    const nums = buf.map(Number)
+    const upper = cmd === cmd.toUpperCase()
+    const sx = upper ? dx : dx
+    const sy = upper ? dy : dy
+    if (spec.arc === true) {
+      // rx ry rot laf sf x y
+      for (let i = 0; i < nums.length; i += 7) {
+        const seg = nums.slice(i, i + 7)
+        if (seg.length >= 7) { seg[5] = (seg[5] ?? 0) + sx; seg[6] = (seg[6] ?? 0) + sy }
+        out.push(cmd + seg.join(' '))
+        cmd = cmd === 'A' ? 'A' : 'a'
+      }
+      buf = []
+      return
+    }
+    for (let i = 0; i < spec.singles; i++) if (nums[i] !== undefined) nums[i] = (nums[i] ?? 0) + (i === 0 ? sx : sy)
+    const off = spec.singles
+    for (let i = 0; i < spec.pairs; i++) {
+      if (nums[off + i * 2] !== undefined) nums[off + i * 2] = (nums[off + i * 2] ?? 0) + sx
+      if (nums[off + i * 2 + 1] !== undefined) nums[off + i * 2 + 1] = (nums[off + i * 2 + 1] ?? 0) + sy
+    }
+    out.push(cmd + nums.map((n) => Math.round(n * 1000) / 1000).join(' '))
+    // 隐式重复同一命令
+    if (cmd === 'M') cmd = 'L'
+    buf = []
+  }
+  let m: RegExpExecArray | null
+  while ((m = re.exec(d)) !== null) {
+    if (m[1] !== undefined) { flush(); cmd = m[1] } else { buf.push(m[2]!) }
+  }
+  flush()
+  return out.join(' ')
+}
+
 function shift(prims: Prim[], dx: number, dy: number): Prim[] {
   return prims.map((p) => {
     const q = { ...p } as Record<string, unknown>
     for (const k of ['x', 'x1', 'x2', 'cx']) if (typeof q[k] === 'number') q[k] = (q[k] as number) + dx
     for (const k of ['y', 'y1', 'y2', 'cy']) if (typeof q[k] === 'number') q[k] = (q[k] as number) + dy
+    if (typeof q.d === 'string') q.d = offsetPathD(q.d, dx, dy)
     return q as unknown as Prim
   })
 }

@@ -85,11 +85,23 @@ export function readCanvas(raw: Record<string, unknown>): { width?: number; heig
   return out
 }
 
+export type Math = { type: 'math'; title?: string; latex: string; display?: boolean }
+
 export function validateWidget(raw: unknown): ValidationResult {
   const text = JSON.stringify(raw)
   if (text === undefined || text.length > MAX_WIDGET_BYTES) return fail(`规格超过 ${MAX_WIDGET_BYTES} 字节`)
   if (!isObj(raw)) return fail('根节点必须是对象')
   const type = raw.type
+  if (type === 'math') {
+    const e = checkKeys(raw, ['type', 'title', 'latex', 'tex', 'display'], 'math'); if (e) return fail(e)
+    const latex = typeof raw.latex === 'string' ? raw.latex : (typeof raw.tex === 'string' ? raw.tex : undefined)
+    if (latex === undefined || latex.length === 0 || latex.length > 2000) return fail('math.latex 需要 1–2000 字符')
+    const title = raw.title === undefined ? undefined : (typeof raw.title === 'string' && raw.title.length <= 120 ? raw.title : null)
+    if (title === null) return fail('math.title 需要 ≤120 字符')
+    const display = raw.display === undefined ? true : (typeof raw.display === 'boolean' ? raw.display : null)
+    if (display === null) return fail('math.display 必须是布尔')
+    return { ok: true, widget: { type: 'math', title, latex, display } }
+  }
   if (type === 'circuit') {
     const e = checkKeys(raw, ['type', 'title', 'chip', 'inputs', 'outputs', 'logic', 'action'], 'circuit'); if (e) return fail(e)
     const chip = str(raw.chip, 16); if (chip === null || !LABEL_RE.test(chip)) return fail('circuit.chip 非法（1–16 字符）')
@@ -181,7 +193,7 @@ export function validateWidget(raw: unknown): ValidationResult {
     }
     return { ok: true, widget: { type: 'card', title, body, tone, buttons } }
   }
-  return fail(`未知 type "${String(type)}"（支持：circuit / plot / card）`)
+  return fail(`未知 type "${String(type)}"（支持：math / circuit / plot / card / graph / prims / program）`)
 }
 
 /** 受限表达式求值：不跑 JS。只认数字、x、参数名、+ - * / ^ 和括号、白名单函数。递归下降，编译期拒绝一切越界 token。 */
@@ -204,6 +216,7 @@ export function compileExprDiag(expr: string, paramNames: string[]): ExprDiag {
 
   type Node = { k: 'num'; v: number } | { k: 'var'; name: string } | { k: 'un'; op: '-'; a: Node } | { k: 'bin'; op: string; a: Node; b: Node } | { k: 'call'; fn: string; a: Node }
   let pos = 0
+  let unknownName: string | null = null
   const peek = () => tokens[pos]
   const next = () => tokens[pos++]
   const isIdent = (t: string | undefined) => t !== undefined && /^[A-Za-z_]/.test(t)
@@ -223,6 +236,8 @@ export function compileExprDiag(expr: string, paramNames: string[]): ExprDiag {
         return { k: 'call', fn: t, a }
       }
       if (t === 'x' || paramNames.includes(t) || CONST[t] !== undefined) return { k: 'var', name: t }
+      // 报清楚是哪个名字不认识，而不是含糊的「解析失败 @token[n]」
+      unknownName = t
       return null
     }
     return null
@@ -243,7 +258,13 @@ export function compileExprDiag(expr: string, paramNames: string[]): ExprDiag {
     return a
   }
   const root = expr0()
-  if (root === null) return bad(`解析失败 @token[${pos}]=${JSON.stringify(tokens[pos])} tokens=[${tokens.join(',')}]`)
+  if (root === null) {
+    if (unknownName !== null) {
+      const known = ['x', ...paramNames, ...Object.keys(CONST)].join('、')
+      return bad(`未知名字 "${unknownName}"（可用：${known}）`)
+    }
+    return bad(`解析失败 @token[${pos}]=${JSON.stringify(tokens[pos])} tokens=[${tokens.join(',')}]`)
+  }
   if (pos !== tokens.length) return bad(`残余 token @${pos}: ${JSON.stringify(tokens.slice(pos))}`)
 
   let lastReason = ''

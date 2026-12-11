@@ -37,7 +37,7 @@ function defaultsOf(spec: unknown): { names: string[]; values: Record<string, nu
   return { names, values }
 }
 
-const TYPES = new Set(['circuit', 'plot', 'card', 'graph', 'prims', 'program'])
+const TYPES = new Set(['math', 'circuit', 'plot', 'card', 'graph', 'prims', 'program'])
 
 export type FenceFailure = { index: number; fingerprint: string; type: string; detail: string; excerpt: string }
 
@@ -121,8 +121,8 @@ export function buildCorrection(failures: readonly FenceFailure[]): string {
     '',
     list,
     '',
-    '常见原因：字段名拼错（应为 type/title/src/state/params/nodes/edges/layout/items…）、',
-    'type 不在 circuit/plot/card/graph/prims/program 之内、数值越界、',
+    '常见原因：字段名拼错（应为 type/title/latex/src/state/params/nodes/edges/layout/items…）、',
+    'type 不在 math/circuit/plot/card/graph/prims/program 之内、数值越界、',
     'program 的 src 没有 return 数组、prims 里出现未定义字段。',
   ].join('\n')
 }

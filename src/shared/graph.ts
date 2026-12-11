@@ -41,7 +41,7 @@ const ID = /^[A-Za-z][A-Za-z0-9_]{0,15}$/
 const SHAPES = new Set(['rect', 'round', 'pill', 'circle', 'diamond', 'text', 'icon', 'gate-and', 'gate-or', 'gate-nand', 'gate-nor', 'gate-xor', 'gate-xnor', 'gate-not', 'gate-buf', 'gate-mux'])
 const GATES = new Set(['and', 'or', 'nand', 'nor', 'xor', 'xnor', 'not', 'buf', 'mux'])
 
-export const GRAPH_LIMITS = { nodes: 40, edges: 80, label: 24, sub: 40 } as const
+export const GRAPH_LIMITS = { nodes: 40, edges: 80, label: 64, sub: 48 } as const
 
 function colorOk(c: unknown): boolean { if (typeof c !== 'string') return false; return /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(c) || ['primary', 'text', 'muted', 'border', 'surface', 'surface2', 'danger', 'success', 'warning', 'accent', 'none', 'transparent'].includes(c) }
 
@@ -135,6 +135,21 @@ export function validateGraph(raw: unknown): GraphResult {
 
 export type Placed = { id: string; x: number; y: number; w: number; h: number; label?: string; sub?: string; shape?: ShapeSpec; color?: string; fill?: string; gate?: string }
 
+
+/** 把节点标签拆成多行：先按 \n 拆，再把过长的行按显示宽度折行（中文按 2 计） */
+export function labelLines(label: string, maxWidth = 18): string[] {
+  const widthOf = (t: string): number => [...t].reduce((n, ch) => n + (/[\u4e00-\u9fff\uff00-\uffef]/.test(ch) ? 2 : 1), 0)
+  const out: string[] = []
+  for (const raw of label.split('\n')) {
+    let line = ''
+    for (const ch of raw) {
+      if (widthOf(line + ch) > maxWidth && line !== '') { out.push(line); line = ch } else line += ch
+    }
+    out.push(line)
+  }
+  return out.length > 0 ? out : ['']
+}
+
 export function layoutGraph(spec: GraphSpec): { placed: Placed[]; width: number; height: number } {
   const byId = new Map(spec.nodes.map((n) => [n.id, n]))
   const sizeOf = (n: GraphNode): { w: number; h: number } => {
@@ -144,14 +159,30 @@ export function layoutGraph(spec: GraphSpec): { placed: Placed[]; width: number;
     if (n.shape && n.shape.startsWith('gate')) return { w: 56, h: 40 }
     if (n.shape === 'diamond') return { w: 80, h: 50 }
     if (n.shape === 'text') return { w: Math.min(200, 14 + (n.label?.length ?? 3) * 13), h: 28 }
-    const labelLen = Math.max(n.label?.length ?? 3, n.sub?.length ?? 0)
-    return { w: Math.min(240, 28 + labelLen * 13), h: n.sub ? 48 : 36 }
+    const lines = n.label === undefined ? [] : labelLines(n.label)
+    const widest = Math.max(3, ...lines.map((l) => [...l].reduce((k, ch) => k + (/[\u4e00-\u9fff]/.test(ch) ? 13 : 7), 0)))
+    const textH = Math.max(1, lines.length) * 16 + (n.sub ? 16 : 0)
+    return { w: Math.min(320, 28 + widest), h: Math.max(36, textH + 16) }
   }
   const placed: Placed[] = spec.nodes.map((n) => ({ id: n.id, x: 0, y: 0, ...sizeOf(n), label: n.label, sub: n.sub, shape: n.shape, color: n.color, fill: n.fill, gate: n.gate }))
   const P = new Map(placed.map((p) => [p.id, p]))
-  const gapX = spec.layout.gapX ?? 60, gapY = spec.layout.gapY ?? 28
+  // 边上带文字时，间隙要够放下标签
+  const longestEdgeLabel = Math.max(0, ...spec.edges.map((e) => (e.label ?? '').length))
+  const gapX = Math.max(spec.layout.gapX ?? 60, 16 + longestEdgeLabel * 11)
+  const gapY = spec.layout.gapY ?? 28
   const dir = spec.layout.dir ?? 'LR'
-  const horizontal = dir === 'LR' || dir === 'RL'
+  // 长链自动转向：横向排列超过 6 层会挤成一条线，改成竖排更好读
+  let dir2 = dir
+  if (spec.layout.kind === 'layered' && (dir === 'LR' || dir === 'RL')) {
+    const lvl: Record<string, number> = {}
+    for (const n of spec.nodes) lvl[n.id] = 0
+    for (let iter = 0; iter < spec.nodes.length; iter++) {
+      for (const e of spec.edges) if (lvl[e.to] !== undefined && lvl[e.from] !== undefined) lvl[e.to] = Math.max(lvl[e.to]!, lvl[e.from]! + 1)
+    }
+    const depth = Math.max(0, ...Object.values(lvl))
+    if (depth > 6) dir2 = dir === 'LR' ? 'TB' : 'BT'
+  }
+  const horizontal = dir2 === 'LR' || dir2 === 'RL'
 
   if (spec.layout.kind === 'manual') {
     for (const p of placed) { const n = byId.get(p.id)!; p.x = n.x!; p.y = n.y! }
@@ -228,8 +259,8 @@ export function layoutGraph(spec: GraphSpec): { placed: Placed[]; width: number;
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
   for (const p of placed) { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); maxX = Math.max(maxX, p.x + p.w); maxY = Math.max(maxY, p.y + p.h) }
   for (const p of placed) { p.x -= minX; p.y -= minY }
-  if (dir === 'RL') for (const p of placed) p.x = (maxX - minX) - p.x - p.w
-  if (dir === 'BT') for (const p of placed) p.y = (maxY - minY) - p.y - p.h
+  if (dir2 === 'RL') for (const p of placed) p.x = (maxX - minX) - p.x - p.w
+  if (dir2 === 'BT') for (const p of placed) p.y = (maxY - minY) - p.y - p.h
   return { placed, width: maxX - minX, height: maxY - minY }
 }
 
@@ -255,6 +286,16 @@ export function shapePrims(p: Placed): Prim[] {
   const bind = p.id
   const label = p.label ?? (typeof p.shape === 'string' ? SHAPE_LABEL[p.shape] : undefined) ?? p.id
   const textPrim = (t: string, dy = 0, size = 12, bold = false, color = 'text'): Prim => ({ p: 'text', x: p.w / 2, y: p.h / 2 + 4 + dy, t, size, anchor: 'middle', fill: color, weight: bold ? 'bold' : 'normal', bind })
+  // 多行标签：整体垂直居中
+  const textLines = (t: string, size = 12, color = 'text'): Prim[] => {
+    // 按节点实际宽度折行：CJK 记 2 个单位，字号 12 时 1 单位 ≈ 6.5px
+    const units = Math.max(6, Math.floor((p.w - 18) / 6.5))
+    const lines = labelLines(t, units)
+    if (lines.length === 1) return [textPrim(t, 0, size, false, color)]
+    const lh = size + 3
+    const start = -((lines.length - 1) * lh) / 2
+    return lines.map((line, i) => textPrim(line, start + i * lh, size, false, color))
+  }
   const body: Prim[] = []
   const s = p.gate ? `gate-${p.gate}` : p.shape
   if (typeof s === 'object' && s !== null) {
@@ -270,9 +311,9 @@ export function shapePrims(p: Placed): Prim[] {
     case 'circle': body.push({ p: 'circle', cx: p.w / 2, cy: p.h / 2, r: p.w / 2, stroke, fill, sw: 2, bind }); if (p.label) body.push(textPrim(p.label, 4, 11)); break
     case 'diamond': body.push({ p: 'polygon', pts: [p.w / 2, 0, p.w, p.h / 2, p.w / 2, p.h, 0, p.h / 2], stroke, fill, sw: 2, bind }); if (p.label) body.push(textPrim(p.label, 4, 11)); break
     case 'text': body.push({ p: 'text', x: p.w / 2, y: p.h / 2 + 5, t: label, size: 13, anchor: 'middle', fill: stroke, weight: 'bold', bind }); break
-    case 'pill': body.push({ p: 'rect', x: 0, y: 0, w: p.w, h: p.h, rx: p.h / 2, stroke, fill, sw: 2, bind }); body.push(textPrim(label)); break
-    case 'round': body.push({ p: 'rect', x: 0, y: 0, w: p.w, h: p.h, rx: 8, stroke, fill, sw: 2, bind }); body.push(textPrim(label)); if (p.sub) body.push(textPrim(p.sub, 14, 10, false, 'muted')); break
-    case 'icon': body.push({ p: 'rect', x: 0, y: 0, w: p.w, h: p.h, rx: 10, stroke, fill, sw: 2, bind }); body.push(textPrim(label)); break
+    case 'pill': body.push({ p: 'rect', x: 0, y: 0, w: p.w, h: p.h, rx: p.h / 2, stroke, fill, sw: 2, bind }); body.push(...textLines(label)); break
+    case 'round': body.push({ p: 'rect', x: 0, y: 0, w: p.w, h: p.h, rx: 8, stroke, fill, sw: 2, bind }); body.push(...textLines(label)); if (p.sub) body.push(textPrim(p.sub, 14, 10, false, 'muted')); break
+    case 'icon': body.push({ p: 'rect', x: 0, y: 0, w: p.w, h: p.h, rx: 10, stroke, fill, sw: 2, bind }); body.push(...textLines(label)); break
     default: body.push({ p: 'rect', x: 0, y: 0, w: p.w, h: p.h, rx: 4, stroke, fill, sw: 2, bind }); body.push(textPrim(label)); if (p.sub) body.push(textPrim(p.sub, 14, 10, false, 'muted'))
   }
   return body
@@ -290,7 +331,17 @@ export function edgePrims(e: GraphEdge, from: Placed, to: Placed, fanInIndex: nu
   const midX = (startX + endX) / 2
   const path = endY === startY ? `M${startX},${startY} H${endX}` : `M${startX},${startY} H${midX} V${endY} H${endX}`
   const out: Prim[] = [{ p: 'path', d: path, stroke, sw: 2, dash: e.dashed ? '5,4' : undefined, arrow: e.arrow === 'none' ? undefined : 'end', bind: `${e.from}|${e.to}` }]
-  if (e.label) out.push({ p: 'text', x: midX, y: (startY + endY) / 2 - 4, t: e.label, size: 10, anchor: 'middle', fill: 'muted', bind: `${e.from}|${e.to}` })
+  if (e.label) {
+    // 标签抬到线上方，并垫一块底色遮住底下的线，避免和节点边框/箭头糊在一起
+    const horizontalEdge = endY === startY
+    const size = 9.5
+    const wLabel = [...e.label].reduce((n, ch) => n + (/[\u4e00-\u9fff]/.test(ch) ? size : size * 0.58), 0)
+    const lx = horizontalEdge ? midX : midX + 6
+    const ly = horizontalEdge ? startY - 6 : (startY + endY) / 2 - 4
+    const bgX = horizontalEdge ? midX - wLabel / 2 - 3 : midX + 3
+    out.push({ p: 'rect', x: bgX, y: ly - size, w: wLabel + 6, h: size + 4, rx: 3, fill: 'surface', stroke: 'none' })
+    out.push({ p: 'text', x: lx, y: ly, t: e.label, size, anchor: horizontalEdge ? 'middle' : 'start', fill: 'muted', bind: `${e.from}|${e.to}` })
+  }
   return out
 }
 
