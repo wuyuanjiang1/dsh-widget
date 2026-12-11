@@ -63,7 +63,7 @@ function renderPrim(p: Prim, values: Values, key: number): ReactNode {
       const v = p.bind !== undefined ? values[p.bind] : undefined
       const t = v === undefined ? p.t : (p.t && p.t !== p.bind ? `${p.t} ${v}` : String(v))
       const fill = hot === true ? hotColor : (hot === false ? coldColor(resolveColor(p.fill)) ?? 'currentColor' : resolveColor(p.fill) ?? 'currentColor')
-      return h('text', { key, opacity, x: p.x, y: p.y, fontSize: p.size, fill, textAnchor: p.anchor ?? 'start', fontWeight: p.weight ?? 'normal', fontFamily: p.mono ? 'ui-monospace, SFMono-Regular, Menlo, monospace' : 'inherit', fontStyle: p.italic ? 'italic' : 'normal' }, t)
+      return h('text', { key, opacity, x: p.x, y: p.y, fontSize: p.size, fill, textAnchor: p.anchor ?? 'start', fontWeight: p.weight ?? 'normal', fontFamily: p.mono ? 'ui-monospace, SFMono-Regular, Menlo, monospace' : 'inherit', fontStyle: p.italic ? 'italic' : 'normal', textLength: p.len, lengthAdjust: p.len !== undefined ? 'spacingAndGlyphs' : undefined }, t)
     }
     case 'g': return h('g', { key, transform: p.translate ? `translate(${p.translate[0]},${p.translate[1]})` : undefined }, p.items.map((c, i) => renderPrim(c, values, i)))
   }
@@ -133,7 +133,7 @@ export function simulateGraph(spec: GraphSpec, inputVals: Record<string, 0 | 1>)
 
 /* ---------------- 组件 ---------------- */
 
-export function PrimView({ prims, state, graph, controls = true, bare = false, canvas }: { prims: Prim[]; state: unknown; graph?: GraphSpec; controls?: boolean; bare?: boolean; canvas?: { width?: number; height?: number } }) {
+export function PrimView({ prims, state, graph, controls = true, bare = false, canvas, natural = false }: { prims: Prim[]; state: unknown; graph?: GraphSpec; controls?: boolean; bare?: boolean; canvas?: { width?: number; height?: number }; natural?: boolean }) {
   // 画布高度：模型声明优先；否则按**首次渲染**的固有比例锁定，之后切控件不再跳
   const svgRef = useRef<SVGSVGElement>(null)
   const [lockedH, setLockedH] = useState<number | null>(null)
@@ -182,7 +182,7 @@ export function PrimView({ prims, state, graph, controls = true, bare = false, c
     if (graph !== undefined && graph.nodes.some((n) => n.id === bind && n.gate === undefined)) setGateIn((s) => ({ ...s, [bind]: s[bind] === 1 ? 0 : 1 }))
   }
   return h('div', { className: bare ? 'wt-bare' : 'wt-root' },
-    h('svg', { ref: svgRef, className: 'wt-prims', preserveAspectRatio: 'xMidYMid meet', style: declared !== null ? { aspectRatio: `${bb.w} / ${bb.h}`, height: 'auto' } : { height: lockedH ?? undefined }, viewBox: `${bb.x} ${bb.y} ${bb.w} ${bb.h}`, role: 'img', onClick: graph !== undefined && graph.nodes.some((n) => n.gate !== undefined) ? onSvgClick : undefined },
+    h('svg', { ref: svgRef, className: 'wt-prims', preserveAspectRatio: 'xMidYMid meet', style: natural ? { width: `${Math.ceil(bb.w)}px`, height: `${Math.ceil(bb.h)}px` } : (declared !== null ? { aspectRatio: `${bb.w} / ${bb.h}`, height: 'auto' } : { height: lockedH ?? undefined }), viewBox: `${bb.x} ${bb.y} ${bb.w} ${bb.h}`, role: 'img', onClick: graph !== undefined && graph.nodes.some((n) => n.gate !== undefined) ? onSvgClick : undefined },
       prims.map((p, i) => h('g', { key: i, 'data-bind': p.bind ?? undefined }, renderPrim(p, values, i)))),
     controls && st?.ok && st.spec.controls.length ? h('div', { className: 'wt-controls' }, st.spec.controls.map((c) => h(Control, { key: c.id, c, value: ctrl[c.id], onChange: (v) => setCtrl((s) => ({ ...s, [c.id]: v })) }))) : null,
     h('div', { className: 'wt-tag' }, `widget ${BUILD_TAG}`),

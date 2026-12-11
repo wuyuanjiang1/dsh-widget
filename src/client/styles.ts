@@ -2,6 +2,8 @@
 export const css = `
 .wt-root { font-family: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif); color: var(--dsw-alias-label-primary, #1f2328); background: var(--dsw-alias-bg-layer-1, #ffffff); border: 1px solid var(--dsw-alias-border-l2, #d4d7dc); border-radius: 10px; padding: 14px 16px; margin: 10px 0; font-size: 14px; line-height: 1.5; }
 .wt-title { font-weight: 650; font-size: 15px; margin: 0 0 8px; }
+.wt-formula { margin: 2px 0 6px; display: block; }
+.wt-formula svg { display: block; max-width: 100%; }
 .wt-sub { font-size: 12.5px; color: var(--dsw-alias-label-secondary, #6b7280); margin: 0 0 10px; }
 .wt-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .wt-btn { border: 1px solid var(--dsw-alias-border-l2, #d4d7dc); background: transparent; color: inherit; border-radius: 999px; padding: 6px 14px; font: inherit; font-size: 13px; cursor: pointer; font-variant-numeric: tabular-nums; transition: background .15s, color .15s; }

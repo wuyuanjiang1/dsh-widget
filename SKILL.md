@@ -80,6 +80,8 @@ description: 只要回答里要出现曲线/分布/波形/时序/流程/结构/�
 - 原语：`circle(cx,cy,r)` `rect(x,y,w,h,rx)` `line(x1,y1,x2,y2,arrow)` `path(d,arrow)` `polygon(pts)` `text(x,y,t,size,anchor,weight,mono)` `g(items,translate)`
 - `text.weight`：`normal` / `bold` / 数字 100–900（三种都收）
 - 颜色：`#hex` 或 `primary|text|muted|border|surface|surface2|danger|success|warning|accent|none`
+- 公式：`{"p":"tex","x":0,"y":30,"tex":"\\frac{1}{2\\pi RC}","size":16}`，支持 `\frac \sqrt ^ _ \text{} \alpha \times \le \infty \sum \int`
+- `plot` 想显示真公式时加 `"formula":"H(f)=\\frac{1}{\\sqrt{1+(f/f_c)^2}}"`；不写就显示 `y = expr`
 - **画布尺寸由你定**：写 `"width": 240–900, "height": 160–900` 时，坐标系就是 `0 0 width height`（内容别画出去，否则会被裁）；不写就按内容的固有包围盒自适应。两种情况下坐标系都在首帧冻结，**切换控件、加减标注都不会让图跳动**
 - **坐标必须先过滤非有限值**：`sin(x)/x` 在 x=0、`sqrt(负数)`、`log(0)` 都会产出 `NaN`/`Infinity`，写进 `path.d` 会让整张卡失败。循环里加一句 `if (!isFinite(y)) continue;`
 - 上限：400 个原语、坐标 ≤10000、`path.d` ≤600 字符（约 40–60 个点）

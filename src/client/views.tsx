@@ -5,6 +5,9 @@
 import { createElement as h, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Circuit, Plot, Card, CircuitPin } from '../shared/protocol.ts'
 import { compileExprDiag, evalLogic } from '../shared/protocol.ts'
+import { validatePrims } from '../shared/prims.ts'
+import { jsExprToTex } from '../shared/tex.ts'
+import { PrimView } from './prim-view.tsx'
 
 /* ---------------- circuit ---------------- */
 
@@ -89,6 +92,15 @@ export function CircuitView({ spec, onAction }: { spec: Circuit; onAction: (acti
 
 /* ---------------- plot ---------------- */
 
+function Formula({ tex }: { tex: string }) {
+  const prims = useMemo(() => {
+    const v = validatePrims([{ p: 'tex', x: 0, y: 0, tex, size: 16 }])
+    return v.ok ? v.prims : null
+  }, [tex])
+  if (prims === null) return h('div', { className: 'wt-sub' }, tex)
+  return h('div', { className: 'wt-formula' }, h(PrimView, { prims, state: undefined, controls: false, bare: true, natural: true }))
+}
+
 export function PlotView({ spec }: { spec: Plot }) {
   // 声明了 height 就固定；否则按 560×240 的固有比例算出高度并锁定
   const declaredH = (spec as { height?: number }).height
@@ -111,7 +123,7 @@ export function PlotView({ spec }: { spec: Plot }) {
   const fmt = (n: number) => (Math.abs(n) >= 100 || (Math.abs(n) < 0.01 && n !== 0) ? n.toExponential(1) : +n.toFixed(3) + '')
   return h('div', { className: 'wt-root' },
     spec.title ? h('div', { className: 'wt-title' }, spec.title) : null,
-    h('div', { className: 'wt-sub' }, h('code', null, `y = ${spec.expr}`)),
+    h(Formula, { tex: (spec as { formula?: string }).formula ?? `y = ${jsExprToTex(spec.expr)}` }),
     h('svg', { className: 'wt-plot', preserveAspectRatio: 'xMidYMid meet', style: { height: plotH }, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `函数图 y = ${spec.expr}` },
       ticks(pts.yMin, pts.yMax).map((y) => h('line', { key: `gy${y}`, className: 'grid', x1: PL, x2: W - PR, y1: pts.sy(y), y2: pts.sy(y) })),
       ticks(spec.xMin, spec.xMax).map((x) => h('line', { key: `gx${x}`, className: 'grid', x1: pts.sx(x), x2: pts.sx(x), y1: PT, y2: H - PB })),

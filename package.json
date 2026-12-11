@@ -1,6 +1,6 @@
 {
   "name": "@wuyuan/dsh-widget",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "description": "在 DeepSeek Harness 里说一句「画个 XX」，它就在对话里画出来。能点、能拖、能改，不用切窗口。",
   "type": "module",
   "main": "lib/index.js",
@@ -34,7 +34,7 @@
   "scripts": {
     "build": "node build.mjs",
     "build:rig": "node test/rig/build.mjs",
-    "test": "tsx test/prims.test.mts && tsx test/state.test.mts && tsx test/graph.test.mts && tsx test/program.test.mts && tsx test/repair.test.mts && tsx test/runtime-check.test.mts && tsx test/skill.test.mts",
+    "test": "tsx test/prims.test.mts && tsx test/state.test.mts && tsx test/graph.test.mts && tsx test/program.test.mts && tsx test/repair.test.mts && tsx test/runtime-check.test.mts && tsx test/skill.test.mts && tsx test/tex.test.mts",
     "check": "npm run build && npm test"
   },
   "engines": {

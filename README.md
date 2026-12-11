@@ -67,6 +67,17 @@ dsh plugin --profile desktop add /path/to/dsh-widget
 {"type":"program","width":600,"height":400,...}
 ```
 
+## 公式用 LaTeX 排
+
+图表里的公式是**真排版**（分数、根号、上下标），不是一行代码：
+
+| | |
+|---|---|
+| ![LaTeX 公式](docs/shots/latex-plot.png) | ![任意位置](docs/shots/latex-prims.png) |
+| `plot` 写 `formula` 就显示公式 | 任意位置都能插 `tex` 原语 |
+
+没有引入 KaTeX / MathJax——它们要外部 CSS 和字体文件，插件离线跑不起来。这里是自己写的最小 TeX 排版器，输出 SVG 原语，字号、颜色跟着主题走。
+
 ## 颜色跟着 DSH 主题走
 
 卡片的文字、边框、底色、强调色全部走 DSH 的 CSS 变量，**切换明暗主题自动跟随**，不用你调：

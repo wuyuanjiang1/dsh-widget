@@ -13,6 +13,8 @@
  *  - 没有任何字段能触发脚本或网络请求。
  */
 
+import { placeTex } from './tex.ts'
+
 export type ColorSpec = string // 校验时归一化为 #hex 或 var(--dsw-alias-*) ，渲染前再解析
 
 export type Prim =
@@ -21,7 +23,8 @@ export type Prim =
   | { p: 'line'; x1: number; y1: number; x2: number; y2: number; stroke?: ColorSpec; sw?: number; dash?: string | boolean; arrow?: 'end' | 'start' | 'both'; opacity?: number; bind?: string; on?: ColorSpec; off?: ColorSpec }
   | { p: 'path'; d: string; stroke?: ColorSpec; fill?: ColorSpec; sw?: number; dash?: string | boolean; arrow?: 'end' | 'start' | 'both'; opacity?: number; bind?: string; on?: ColorSpec; off?: ColorSpec }
   | { p: 'polygon'; pts: number[]; stroke?: ColorSpec; fill?: ColorSpec; sw?: number; bind?: string; on?: ColorSpec; off?: ColorSpec }
-  | { p: 'text'; x: number; y: number; t: string; size?: number; fill?: ColorSpec; anchor?: 'start' | 'middle' | 'end'; weight?: 'normal' | 'bold' | number; mono?: boolean; italic?: boolean; opacity?: number; bind?: string; on?: ColorSpec; off?: ColorSpec }
+  | { p: 'text'; x: number; y: number; t: string; size?: number; fill?: ColorSpec; anchor?: 'start' | 'middle' | 'end'; weight?: 'normal' | 'bold' | number; mono?: boolean; italic?: boolean; opacity?: number; len?: number; bind?: string; on?: ColorSpec; off?: ColorSpec }
+  | { p: 'tex'; x: number; y: number; tex: string; size?: number; fill?: ColorSpec; anchor?: 'start' | 'middle' | 'end'; opacity?: number }
   | { p: 'g'; items: Prim[]; translate?: [number, number]; opacity?: number; bind?: string }
 
 export const PRIM_LIMITS = { count: 400, coord: 10000, str: 120, dLen: 600, ptsCount: 64, textLen: 80, depth: 6 } as const
@@ -33,7 +36,7 @@ const HEX = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/
 const D_TOKEN = /^[MLHVCSQTAZmlhvcsqtaz]$/
 const NUM = /^-?\d+(\.\d+)?([eE][-+]?\d+)?$/
 const ID = /^[A-Za-z][A-Za-z0-9_]{0,15}$/
-const KEY_ALIASES: Record<string, string> = { on: 'on', off: 'off', opacity: 'opacity', alpha: 'opacity', p: 'p', primitive: 'p', type: 'p', cx: 'cx', cy: 'cy', r: 'r', radius: 'r', x: 'x', y: 'y', w: 'w', h: 'h', width: 'w', height: 'h', rx: 'rx', x1: 'x1', y1: 'y1', x2: 'x2', y2: 'y2', stroke: 'stroke', color: 'stroke', fill: 'fill', sw: 'sw', 'stroke-width': 'sw', strokeWidth: 'sw', dash: 'dash', 'stroke-dasharray': 'dash', arrow: 'arrow', bind: 'bind', label: 'label', t: 't', text: 't', size: 'size', 'font-size': 'size', fontSize: 'size', anchor: 'anchor', 'text-anchor': 'anchor', weight: 'weight', 'font-weight': 'weight', mono: 'mono', italic: 'italic', items: 'items', translate: 'translate', pts: 'pts', points: 'pts', d: 'd' }
+const KEY_ALIASES: Record<string, string> = { on: 'on', off: 'off', opacity: 'opacity', alpha: 'opacity', p: 'p', primitive: 'p', type: 'p', cx: 'cx', cy: 'cy', r: 'r', radius: 'r', x: 'x', y: 'y', w: 'w', h: 'h', width: 'w', height: 'h', rx: 'rx', x1: 'x1', y1: 'y1', x2: 'x2', y2: 'y2', stroke: 'stroke', color: 'stroke', fill: 'fill', sw: 'sw', 'stroke-width': 'sw', strokeWidth: 'sw', dash: 'dash', 'stroke-dasharray': 'dash', arrow: 'arrow', bind: 'bind', label: 'label', t: 't', text: 't', size: 'size', 'font-size': 'size', fontSize: 'size', anchor: 'anchor', 'text-anchor': 'anchor', weight: 'weight', 'font-weight': 'weight', mono: 'mono', italic: 'italic', items: 'items', translate: 'translate', pts: 'pts', points: 'pts', d: 'd', tex: 'tex', latex: 'tex', formula: 'tex', len: 'len' }
 const ALLOWED_KEYS = new Set(Object.values(KEY_ALIASES))
 
 class Err { constructor(public err: string) {} }
@@ -153,11 +156,27 @@ function walk(raw: unknown, depth: number, at: string, out: Prim[]): string | nu
       for (let i = 0; i < o.pts.length; i++) { const v = normNum(o.pts[i], `${at}.pts[${i}]`, { min: -PRIM_LIMITS.coord, max: PRIM_LIMITS.coord }); if (isErr(v)) return v.err; if (v === null) return `${at}.pts[${i}] 缺失`; pts.push(v) }
       out.push({ p, pts, stroke: stroke ?? undefined, fill: fill ?? undefined, sw: sw ?? undefined, dash, bind, ...onOff, opacity: opacity ?? undefined }); return null
     }
+    case 'tex': {
+      const x = normNum(o.x, `${at}.x`, { min: -PRIM_LIMITS.coord, max: PRIM_LIMITS.coord }); if (isErr(x)) return x.err; if (x === null) return `${at}: tex 需要 x`
+      const y = normNum(o.y, `${at}.y`, { min: -PRIM_LIMITS.coord, max: PRIM_LIMITS.coord }); if (isErr(y)) return y.err; if (y === null) return `${at}: tex 需要 y`
+      if (typeof o.tex !== 'string' || o.tex.length === 0 || o.tex.length > 400) return `${at}: tex 需要 1–400 字符的公式串`
+      const size = normNum(o.size, `${at}.size`, { min: 6, max: 48, def: 15 }); if (isErr(size)) return size.err
+      const anchor = o.anchor === 'start' || o.anchor === 'middle' || o.anchor === 'end' ? o.anchor : (o.anchor === undefined ? 'start' : null)
+      if (anchor === null) return `${at}.anchor 非法`
+      const placed = placeTex(o.tex, x, y, size as number, anchor)
+      if ('error' in placed) return `${at}: 公式排版失败（${placed.error}）`
+      for (const prim of placed.prims) {
+        if (budget-- <= 0) return `原语数量超过上限（公式展开后）`
+        out.push(prim)
+      }
+      return null
+    }
     case 'text': {
       const x = normNum(o.x, `${at}.x`, { min: -PRIM_LIMITS.coord, max: PRIM_LIMITS.coord }); if (isErr(x)) return x.err; if (x === null) return `${at}: text 需要 x`
       const y = normNum(o.y, `${at}.y`, { min: -PRIM_LIMITS.coord, max: PRIM_LIMITS.coord }); if (isErr(y)) return y.err; if (y === null) return `${at}: text 需要 y`
       if (typeof o.t !== 'string' || o.t.length > PRIM_LIMITS.textLen) return `${at}: text.t 需要 1–${PRIM_LIMITS.textLen} 字符`
       const size = normNum(o.size, `${at}.size`, { min: 6, max: 72, def: 13 }); if (isErr(size)) return size.err
+      const len = normNum(o.len, `${at}.len`, { min: 0, max: 4000 }); if (isErr(len)) return len.err
       const anchor = o.anchor === undefined ? undefined : (o.anchor === 'start' || o.anchor === 'middle' || o.anchor === 'end' ? o.anchor : null); if (anchor === null) return `${at}.anchor 非法`
       // 宽容：既收 normal/bold，也收 CSS 数字字重 100–900
       const weight = o.weight === undefined ? undefined
@@ -166,7 +185,7 @@ function walk(raw: unknown, depth: number, at: string, out: Prim[]): string | nu
       if (weight === null) return `${at}.weight 非法（normal/bold 或 100–900）`
       const mono = o.mono === undefined ? undefined : (typeof o.mono === 'boolean' ? o.mono : null); if (mono === null) return `${at}.mono 必须是布尔`
       const italic = o.italic === undefined ? undefined : (typeof o.italic === 'boolean' ? o.italic : null); if (italic === null) return `${at}.italic 必须是布尔`
-      out.push({ p, x, y, t: o.t, size: size as number, fill: fill ?? undefined, anchor, weight, mono, italic, bind, ...onOff, opacity: opacity ?? undefined }); return null
+      out.push({ p, x, y, t: o.t, size: size as number, fill: fill ?? undefined, anchor, weight, mono, italic, len: len ?? undefined, bind, ...onOff, opacity: opacity ?? undefined }); return null
     }
     default: return `${at}: 未知原语 "${String(p)}"`
   }

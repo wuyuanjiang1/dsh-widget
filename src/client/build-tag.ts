@@ -1,2 +1,2 @@
 /** 构建标记：所有错误提示都带上它，一眼能判断页面跑的是不是最新包。 */
-export const BUILD_TAG = 'v0.5.3'
+export const BUILD_TAG = 'v0.5.4'

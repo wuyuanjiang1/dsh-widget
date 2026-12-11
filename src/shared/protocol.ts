@@ -110,7 +110,7 @@ export function validateWidget(raw: unknown): ValidationResult {
     return { ok: true, widget: { type: 'circuit', title, chip, inputs, outputs, logic, action } }
   }
   if (type === 'plot') {
-    const e = checkKeys(raw, ['type', 'title', 'expr', 'params', 'xMin', 'xMax', 'yMin', 'yMax', 'state', 'height', 'width'], 'plot'); if (e) return fail(e)
+    const e = checkKeys(raw, ['type', 'title', 'expr', 'formula', 'params', 'xMin', 'xMax', 'yMin', 'yMax', 'state', 'height', 'width'], 'plot'); if (e) return fail(e)
     const expr = str(raw.expr, 120); if (expr === null || !EXPR_RE.test(expr)) return fail('plot.expr 含非法字符')
     const xMin = num(raw.xMin), xMax = num(raw.xMax); if (xMin === null || xMax === null || xMax <= xMin || xMax - xMin > 1e4) return fail('plot.xMin/xMax 非法')
     const yMin = raw.yMin === undefined ? undefined : num(raw.yMin); if (yMin === null) return fail('plot.yMin 非法')
@@ -148,7 +148,9 @@ export function validateWidget(raw: unknown): ValidationResult {
     }
     const canvas = readCanvas(raw)
     if (canvas === null) return fail('plot.height/width 需要 160–900 / 240–900')
-    return { ok: true, widget: { type: 'plot', title, expr, params, xMin, xMax, yMin, yMax, ...(canvas ?? {}) } }
+    const formula = typeof raw.formula === 'string' && raw.formula.length <= 400 ? raw.formula : undefined
+    if (raw.formula !== undefined && formula === undefined) return fail('plot.formula 需要 1–400 字符的 LaTeX')
+    return { ok: true, widget: { type: 'plot', title, expr, formula, params, xMin, xMax, yMin, yMax, ...(canvas ?? {}) } }
   }
   if (type === 'card') {
     const e = checkKeys(raw, ['type', 'title', 'body', 'tone', 'buttons'], 'card'); if (e) return fail(e)
