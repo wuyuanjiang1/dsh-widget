@@ -1,0 +1,67 @@
+{
+  "name": "@wuyuan/dsh-widget",
+  "version": "0.5.1",
+  "description": "在 DeepSeek Harness 里说一句「画个 XX」，它就在对话里画出来。能点、能拖、能改，不用切窗口。",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./icon": "./icon.svg",
+    "./skill": "./SKILL.md",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "icon.svg",
+    "SKILL.md",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "build:rig": "node test/rig/build.mjs",
+    "test": "tsx test/prims.test.mts && tsx test/state.test.mts && tsx test/graph.test.mts && tsx test/program.test.mts && tsx test/repair.test.mts && tsx test/runtime-check.test.mts",
+    "check": "npm run build && npm test"
+  },
+  "engines": {
+    "dsh": "^0.2.2-rc.1",
+    "node": ">=20"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "generative-ui",
+    "genui",
+    "interactive",
+    "widget",
+    "svg"
+  ],
+  "author": "wuyuan",
+  "license": "MIT",
+  "devDependencies": {
+    "@testing-library/react": "^16.3.3",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "jsdom": "^31.0.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tsdown": "^0.23.8",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

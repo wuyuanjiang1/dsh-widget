@@ -1,0 +1,197 @@
+/**
+ * Client 半：DOM 围栏通道。
+ *
+ * DSH 原生没有"代码块自定义渲染"的 slot；做法（与 dsh-genui 相同）是观察对话 DOM，
+ * 找到 ```widget 围栏对应的代码块，解析其 JSON，通过校验后在旁边挂一棵 React 树，
+ * 并隐藏宿主原来的代码块。
+ *
+ * 语言识别走两条路：
+ *  1. 宿主暴露了语言标签（部分宿主会显示）→ 直接比对 widget。
+ *  2. 宿主对未知语言只显示通用文案（"Code block"/"代码块"/…）→ 对这类块做**内容识别**：
+ *     正文能 JSON.parse 且 type ∈ {circuit,plot,card} 且通过校验器 → 接管。
+ * 内容识别比读 ChatSnapshot 更稳（不依赖 uiConversation/mdast/locale），
+ * 安全性不变：校验器仍是唯一闸门，不过校验不画。
+ *
+ * 回传：action 走 ctx.sessions.scope(sessionId).get('conversation').send(text)，
+ * 文本形如 `[widget-action] {"action":...,"payload":...}`，模型据此推进对话。
+ */
+import { createElement as h, type ReactNode } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import type { Context } from '@deepseek-ai/cordis'
+import { validateWidget, FENCE_LANGUAGE, type Widget } from '../shared/protocol.ts'
+import { validateGraph, type GraphSpec } from '../shared/graph.ts'
+import { validatePrims } from '../shared/prims.ts'
+import { validateProgram, type Program } from '../shared/program.ts'
+import { parseFirstJson } from '../shared/loose-json.ts'
+import { CircuitView, PlotView, CardView, Diagnostic, GraphView, PrimView, ProgramView } from './views.tsx'
+import { cssWithLogic as css, tagCss } from './styles.ts'
+
+const MOUNT_ATTR = 'data-widget-mounted'
+/** 已确认不是 widget 且消息已稳定：打标记，后续扫描直接跳过（避免每秒重复 JSON.parse） */
+const SKIP_ATTR = 'data-widget-skip'
+const CODE_SELECTORS = '.md-code-block, .code-block, .code-block-small'
+/** 宿主对"无语言/未知语言"代码块显示的通用文案（展示文案不是语义，只用于判定"没有暴露语言"）。 */
+const GENERIC_LABEL = /^(code block|code|代码块|代码|ブロック|codeblok|bloc de code|código|код)$/i
+const TYPES = new Set(['circuit', 'plot', 'card', 'graph', 'prims', 'program'])
+
+/** 宿主代码块横幅语言：叶子元素、在 pre 之外、文本恰好是语言名。 */
+function domLangOf(block: Element): string | null {
+  const pre = block.querySelector('pre')
+  for (const el of block.querySelectorAll('*')) {
+    if (el.childElementCount !== 0) continue
+    if (pre !== null && pre.contains(el)) continue
+    const t = (el.textContent ?? '').trim()
+    if (t.length > 0 && t.length <= 24 && !t.includes('{') && !GENERIC_LABEL.test(t) && /^[a-z][a-z0-9+#.-]*$/i.test(t)) return t.toLowerCase()
+  }
+  return null
+}
+
+/** 正文：优先语义标记，其次 pre/code。 */
+function bodyOf(block: Element): string {
+  const c = block.querySelector('[data-code-block-content] code, [data-code-block-content], pre code, pre')
+  return (c?.textContent ?? '').trim()
+}
+
+/** 内容识别：正文是否是一个合法 widget。 */
+function widgetOf(body: string): { widget: Widget } | { error: string } | null {
+  if (body.length < 2 || body.length > 8000) return null
+  const head = body.slice(0, 64).replace(/^\s+/, '')
+  if (!head.startsWith('{')) return null
+  const loose = parseFirstJson(body)
+  if (!loose.ok) return null
+  const parsed: unknown = loose.value
+  if (typeof parsed !== 'object' || parsed === null || typeof (parsed as { type?: unknown }).type !== 'string') return null
+  if (!TYPES.has((parsed as { type: string }).type)) return null
+  if ((parsed as { type: string }).type === 'program') {
+    const r = validateProgram(parsed)
+    return r.ok ? { widget: r.program as unknown as Widget } : { error: r.error }
+  }
+  if ((parsed as { type: string }).type === 'graph') {
+    const r = validateGraph(parsed)
+    return r.ok ? { widget: r.spec as unknown as Widget } : { error: r.error }
+  }
+  if ((parsed as { type: string }).type === 'prims') {
+    if (!Array.isArray((parsed as { items?: unknown }).items)) return { error: 'prims 需要 items 数组' }
+    const r = validatePrims((parsed as { items: unknown[] }).items)
+    return r.ok ? { widget: { type: 'prims', prims: r.prims, state: (parsed as { state?: unknown }).state } as unknown as Widget } : { error: r.error }
+  }
+  const res = validateWidget(parsed)
+  return res.ok ? { widget: res.widget } : { error: res.error }
+}
+
+type ActionHandler = (sessionId: string | null, action: string, payload: Record<string, unknown>) => void
+
+function sessionIdOf(block: Element): string | null {
+  let el: Element | null = block
+  while (el !== null) {
+    const s = el.getAttribute('data-session-id') ?? el.getAttribute('data-session')
+    if (s) return s
+    el = el.parentElement
+  }
+  return null
+}
+
+function mount(block: HTMLElement, send: ActionHandler, outcome: { widget: Widget } | { error: string }): void {
+  // 同一代码块只保留一个 host：重复扫描/HMR 重载都不会产生第二张卡
+  const prev = block.previousElementSibling
+  if (prev !== null && prev.classList.contains('wt-host')) {
+    ;(prev as Element & { _root?: Root })._root?.unmount()
+    prev.remove()
+  }
+  block.setAttribute(MOUNT_ATTR, '1')
+  const host = document.createElement('div')
+  host.className = 'wt-host'
+  host.setAttribute(MOUNT_ATTR, '1')
+  const root: Root = createRoot(host)
+  const onAction = (action: string, payload: Record<string, unknown>) => send(sessionIdOf(block), action, payload)
+  const tree = (node: ReactNode) => h('div', null, h('style', null, css + tagCss), node)
+  if ('widget' in outcome) {
+    const w = outcome.widget
+    root.render(tree(w.type === 'circuit' ? h(CircuitView, { spec: w, onAction }) : w.type === 'plot' ? h(PlotView, { spec: w }) : w.type === 'program' ? h(ProgramView, { spec: w as unknown as Program }) : w.type === 'graph' ? h(GraphView, { spec: w as unknown as GraphSpec, onAction }) : w.type === 'prims' ? h(PrimView, { prims: (w as unknown as { prims: import('../shared/prims.ts').Prim[] }).prims, state: (w as unknown as { state?: unknown }).state }) : h(CardView, { spec: w, onAction })))
+    block.setAttribute('data-widget-hidden', '1')
+    block.style.display = 'none'
+  } else {
+    // 可识别但不合规：在原代码块上方显示诊断，原文保留
+    root.render(tree(h(Diagnostic, { error: outcome.error })))
+  }
+  block.parentElement?.insertBefore(host, block)
+  ;(host as Element & { _root?: Root })._root = root
+}
+
+/** 这条代码块是不是 widget 围栏？返回接管结果或 null。 */
+function resolveBlock(block: HTMLElement): { widget: Widget } | { error: string } | null {
+  const lang = domLangOf(block)
+  const body = bodyOf(block)
+  if (lang === FENCE_LANGUAGE) {
+    const r = widgetOf(body)
+    if (r !== null) return r
+    // 标签对但内容不合法 → 显示诊断
+    let err = '不是合法 JSON'
+    try { const loose2 = parseFirstJson(body); if (!loose2.ok) throw new Error(loose2.error); const p = loose2.value; const ty = (p as { type?: string })?.type; const v = ty === 'graph' ? validateGraph(p) : ty === 'prims' ? validatePrims((p as { items: unknown[] }).items ?? []) : ty === 'program' ? validateProgram(p) : validateWidget(p); if (!v.ok) err = v.error } catch { /* keep */ }
+    return { error: err }
+  }
+  // 未暴露语言（通用文案）→ 内容识别
+  return widgetOf(body)
+}
+
+export function installDomFenceRenderer(send: ActionHandler): () => void {
+  const processed = new WeakSet<Element>()
+  const scan = (scope: ParentNode) => {
+    for (const block of scope.querySelectorAll<HTMLElement>(CODE_SELECTORS)) {
+      if (processed.has(block) || block.getAttribute(MOUNT_ATTR) || block.getAttribute(SKIP_ATTR)) continue
+      // 便宜的预判：正文不以 { 开头就绝不可能是 widget（bash 输出、diff、日志…），
+      // 直接打标记，后续每秒扫描不再碰它；以 { 开头但暂时 parse 失败的不标记（可能是流式半截）
+      const head = bodyOf(block).slice(0, 64).trimStart()
+      if (!head.startsWith('{')) { block.setAttribute(SKIP_ATTR, '1'); continue }
+      const outcome = resolveBlock(block)
+      if (outcome === null) continue
+      processed.add(block)
+      mount(block, send, outcome)
+    }
+  }
+  let dirty = true
+  const obs = new MutationObserver((muts) => {
+    for (const m of muts) {
+      if (m.addedNodes.length === 0) continue
+      dirty = true
+      for (const n of m.addedNodes) if (n instanceof HTMLElement) scan(n)
+    }
+  })
+  const attach = () => {
+    // 重新安装（HMR 重载插件）时清掉上一代挂载，让所有围栏用新代码重挂
+    document.querySelectorAll<HTMLElement>('.wt-host').forEach((el) => {
+      ;(el as Element & { _root?: Root })._root?.unmount()
+      el.remove()
+    })
+    document.querySelectorAll<HTMLElement>(`[${MOUNT_ATTR}]`).forEach((el) => el.removeAttribute(MOUNT_ATTR))
+    document.querySelectorAll<HTMLElement>(`[${SKIP_ATTR}]`).forEach((el) => el.removeAttribute(SKIP_ATTR))
+    obs.observe(document.body, { childList: true, subtree: true })
+    scan(document.body)
+  }
+  if (document.body) attach(); else document.addEventListener('DOMContentLoaded', attach, { once: true })
+  // 兜底：只在上一轮之后 DOM 确实变过才全量扫（宿主重建代码块等情况）；没有变化就空转一次
+  const timer = setInterval(() => {
+    if (!dirty) return
+    dirty = false
+    scan(document.body)
+  }, 2000)
+  return () => {
+    obs.disconnect(); clearInterval(timer)
+    document.querySelectorAll(`[${MOUNT_ATTR}]`).forEach((el) => { (el as Element & { _root?: Root })._root?.unmount(); el.remove() })
+  }
+}
+
+export const inject = ['sessions']
+
+export function apply(ctx: Context): () => void {
+  const send: ActionHandler = (sessionId, action, payload) => {
+    if (sessionId === null) return
+    const scoped = (ctx as unknown as { sessions: { scope: (id: string) => { get: (k: string) => unknown } | null } }).sessions.scope(sessionId)
+    const conversation = scoped?.get('conversation') as { send: (t: string) => Promise<unknown> } | undefined
+    if (conversation === undefined) return
+    void conversation.send(`[widget-action] ${JSON.stringify({ action, payload })}`).catch(() => {})
+  }
+  const dispose = installDomFenceRenderer(send)
+  console.info('[widget] client active; fence=widget')
+  return dispose
+}

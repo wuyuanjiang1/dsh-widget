@@ -1,0 +1,302 @@
+/**
+ * widget 协议：模型能写的全部内容。
+ *
+ * 设计原则（对照 ChatGPT 的 GenUI 架构）：
+ *  - 模型只产出 JSON，永远不产出可执行代码；渲染器只认这里的 type。
+ *  - 简单交互在客户端算（circuit 的选通、plot 的拖动），不回模型。
+ *  - 只有 `action` 字段才把结构化 payload 发回模型。
+ *  - 校验器是唯一的安全闸：未知字段、未知 type、越界数值一律拒绝整块，
+ *    渲染器降级为普通代码块，不会半渲染。
+ */
+
+export const FENCE_LANGUAGE = 'widget'
+
+export type CircuitPin = { label: string; value: 0 | 1; side: 'left' | 'right'; kind?: 'input' | 'output' | 'power' }
+export type Circuit = {
+  type: 'circuit'
+  title?: string
+  chip: string
+  /** 左侧输入引脚（按顺序从上到下） */
+  inputs: CircuitPin[]
+  /** 右侧输出引脚 */
+  outputs: CircuitPin[]
+  /** 选通逻辑：`"mux"` 表示 mux(D[sel])；`"expr:<a> <op> <b>"` 见 evaluate */
+  logic: { kind: 'mux' } | { kind: 'expr'; expr: string }
+  action?: string
+}
+export type Plot = {
+  type: 'plot'
+  title?: string
+  /** 表达式白名单：x 与 params 中的名字；函数 sin cos tan sqrt abs exp log；运算 + - * / ^ */
+  expr: string
+  params?: { name: string; value: number; min: number; max: number; step?: number; label?: string }[]
+  xMin: number
+  xMax: number
+  yMin?: number
+  yMax?: number
+}
+export type Card = {
+  type: 'card'
+  title?: string
+  body: string
+  tone?: 'info' | 'success' | 'warning' | 'danger'
+  /** 可选：把 payload 发回模型的按钮 */
+  buttons?: { label: string; action: string; payload?: Record<string, string | number | boolean> }[]
+}
+export type Widget = Circuit | Plot | Card
+
+export type ValidationResult = { ok: true; widget: Widget } | { ok: false; error: string }
+
+const ID_RE = /^[A-Za-z_][A-Za-z0-9_]{0,15}$/
+const EXPR_RE = /^[A-Za-z0-9_+\-*/^().&|!\s]{1,120}$/
+const LABEL_RE = /^[\p{L}\p{N}\p{M}\s_\-=.:/()℃°%±+]{1,24}$/u
+export const MAX_WIDGET_BYTES = 8000
+
+function fail(error: string): ValidationResult { return { ok: false, error } }
+function isObj(v: unknown): v is Record<string, unknown> { return typeof v === 'object' && v !== null && !Array.isArray(v) }
+function str(v: unknown, max = 80): string | null { return typeof v === 'string' && v.length <= max ? v : null }
+function num(v: unknown): number | null { return typeof v === 'number' && Number.isFinite(v) ? v : null }
+
+function checkKeys(obj: Record<string, unknown>, allowed: string[], at: string): string | null {
+  for (const k of Object.keys(obj)) if (!allowed.includes(k)) return `${at}: 未知字段 "${k}"`
+  return null
+}
+
+function pin(v: unknown, side: 'left' | 'right', i: number, at: string): CircuitPin | string {
+  if (!isObj(v)) return `${at}[${i}]: 不是对象`
+  const e = checkKeys(v, ['label', 'value', 'side', 'kind'], `${at}[${i}]`); if (e) return e
+  const label = str(v.label, 12); if (label === null || !LABEL_RE.test(label)) return `${at}[${i}].label 非法`
+  if (v.value !== 0 && v.value !== 1) return `${at}[${i}].value 必须是 0 或 1`
+  let kind: CircuitPin['kind'] = 'input'
+  if (v.kind !== undefined) { if (v.kind === 'input' || v.kind === 'output' || v.kind === 'power') kind = v.kind; else return `${at}[${i}].kind 非法` }
+  if (v.side !== undefined && v.side !== side) return `${at}[${i}].side 必须是 "${side}"（由位置决定）`
+  return { label, value: v.value, side, kind }
+}
+
+/** 读取可选的画布尺寸（模型自己决定卡片多大）。 */
+export function readCanvas(raw: Record<string, unknown>): { width?: number; height?: number } | null {
+  const out: { width?: number; height?: number } = {}
+  for (const [key, min, max] of [['width', 240, 900], ['height', 160, 900]] as const) {
+    const v = raw[key]
+    if (v === undefined) continue
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < min || v > max) return null
+    out[key] = Math.round(v)
+  }
+  return out
+}
+
+export function validateWidget(raw: unknown): ValidationResult {
+  const text = JSON.stringify(raw)
+  if (text === undefined || text.length > MAX_WIDGET_BYTES) return fail(`规格超过 ${MAX_WIDGET_BYTES} 字节`)
+  if (!isObj(raw)) return fail('根节点必须是对象')
+  const type = raw.type
+  if (type === 'circuit') {
+    const e = checkKeys(raw, ['type', 'title', 'chip', 'inputs', 'outputs', 'logic', 'action'], 'circuit'); if (e) return fail(e)
+    const chip = str(raw.chip, 16); if (chip === null || !LABEL_RE.test(chip)) return fail('circuit.chip 非法（1–16 字符）')
+    const title = raw.title === undefined ? undefined : str(raw.title, 40); if (title === null) return fail('circuit.title 过长')
+    if (!Array.isArray(raw.inputs) || raw.inputs.length < 1 || raw.inputs.length > 12) return fail('circuit.inputs 需要 1–12 个引脚')
+    if (!Array.isArray(raw.outputs) || raw.outputs.length < 1 || raw.outputs.length > 6) return fail('circuit.outputs 需要 1–6 个引脚')
+    const inputs: CircuitPin[] = []; for (let i = 0; i < raw.inputs.length; i++) { const p = pin(raw.inputs[i], 'left', i, 'circuit.inputs'); if (typeof p === 'string') return fail(p); inputs.push(p) }
+    const outputs: CircuitPin[] = []; for (let i = 0; i < raw.outputs.length; i++) { const p = pin(raw.outputs[i], 'right', i, 'circuit.outputs'); if (typeof p === 'string') return fail(p); outputs.push(p) }
+    if (!isObj(raw.logic)) return fail('circuit.logic 必须是对象')
+    const le = checkKeys(raw.logic, ['kind', 'expr'], 'circuit.logic'); if (le) return fail(le)
+    let logic: Circuit['logic']
+    if (raw.logic.kind === 'mux') logic = { kind: 'mux' }
+    else if (raw.logic.kind === 'expr') {
+      const expr = str(raw.logic.expr, 120); if (expr === null || !EXPR_RE.test(expr)) return fail('circuit.logic.expr 含非法字符')
+      logic = { kind: 'expr', expr }
+    } else return fail('circuit.logic.kind 必须是 "mux" 或 "expr"')
+    const action = raw.action === undefined ? undefined : str(raw.action, 40); if (action === null) return fail('circuit.action 过长')
+    return { ok: true, widget: { type: 'circuit', title, chip, inputs, outputs, logic, action } }
+  }
+  if (type === 'plot') {
+    const e = checkKeys(raw, ['type', 'title', 'expr', 'params', 'xMin', 'xMax', 'yMin', 'yMax', 'state', 'height', 'width'], 'plot'); if (e) return fail(e)
+    const expr = str(raw.expr, 120); if (expr === null || !EXPR_RE.test(expr)) return fail('plot.expr 含非法字符')
+    const xMin = num(raw.xMin), xMax = num(raw.xMax); if (xMin === null || xMax === null || xMax <= xMin || xMax - xMin > 1e4) return fail('plot.xMin/xMax 非法')
+    const yMin = raw.yMin === undefined ? undefined : num(raw.yMin); if (yMin === null) return fail('plot.yMin 非法')
+    const yMax = raw.yMax === undefined ? undefined : num(raw.yMax); if (yMax === null) return fail('plot.yMax 非法')
+    let params: Plot['params'] = []
+    if (raw.params !== undefined) {
+      if (!Array.isArray(raw.params) || raw.params.length > 4) return fail('plot.params 最多 4 个')
+      for (const p of raw.params) {
+        if (!isObj(p)) return fail('plot.params[] 不是对象')
+        const pe = checkKeys(p, ['name', 'value', 'min', 'max', 'step', 'label'], 'plot.params[]'); if (pe) return fail(pe)
+        const name = str(p.name, 16); if (name === null || !ID_RE.test(name) || name === 'x') return fail('plot.params[].name 非法')
+        const value = num(p.value), min = num(p.min), max = num(p.max)
+        if (value === null || min === null || max === null || max <= min || value < min || value > max) return fail(`plot.params[${name}] 的 value/min/max 非法`)
+        const step = p.step === undefined ? (max - min) / 100 : num(p.step); if (step === null || step <= 0) return fail(`plot.params[${name}].step 非法`)
+        const label = p.label === undefined ? name : str(p.label, 16); if (label === null) return fail(`plot.params[${name}].label 过长`)
+        params = [...params, { name, value, min, max, step, label }]
+      }
+    }
+    const title = raw.title === undefined ? undefined : str(raw.title, 40); if (title === null) return fail('plot.title 过长')
+    // 宽容：模型常把 state.controls 写到 plot 上。把其中数值型滑块并入 params，
+    // 其余（开关/下拉）丢弃——plot 的交互就是参数滑块。
+    const state = raw.state as { controls?: unknown } | undefined
+    if (state !== undefined && Array.isArray(state.controls)) {
+      for (const c of state.controls) {
+        if (typeof c !== 'object' || c === null) continue
+        const ctl = c as Record<string, unknown>
+        if (ctl.kind !== 'slider') continue
+        const name = str(ctl.id, 16); const value = num(ctl.value); const min = num(ctl.min); const max = num(ctl.max)
+        if (name === null || !ID_RE.test(name) || name === 'x') continue
+        if (value === null || min === null || max === null || max <= min) continue
+        if (params.some((p) => p.name === name)) continue
+        if (params.length >= 4) break
+        params = [...params, { name, value, min, max, step: (max - min) / 100, label: str(ctl.label, 16) ?? name }]
+      }
+    }
+    const canvas = readCanvas(raw)
+    if (canvas === null) return fail('plot.height/width 需要 160–900 / 240–900')
+    return { ok: true, widget: { type: 'plot', title, expr, params, xMin, xMax, yMin, yMax, ...(canvas ?? {}) } }
+  }
+  if (type === 'card') {
+    const e = checkKeys(raw, ['type', 'title', 'body', 'tone', 'buttons'], 'card'); if (e) return fail(e)
+    const body = str(raw.body, 600); if (body === null) return fail('card.body 需要 1–600 字符')
+    const title = raw.title === undefined ? undefined : str(raw.title, 40); if (title === null) return fail('card.title 过长')
+    let tone: Card['tone'] = 'info'
+    if (raw.tone !== undefined) { if (raw.tone === 'info' || raw.tone === 'success' || raw.tone === 'warning' || raw.tone === 'danger') tone = raw.tone; else return fail('card.tone 非法') }
+    let buttons: Card['buttons'] = []
+    if (raw.buttons !== undefined) {
+      if (!Array.isArray(raw.buttons) || raw.buttons.length > 3) return fail('card.buttons 最多 3 个')
+      for (const b of raw.buttons) {
+        if (!isObj(b)) return fail('card.buttons[] 不是对象')
+        const be = checkKeys(b, ['label', 'action', 'payload'], 'card.buttons[]'); if (be) return fail(be)
+        const label = str(b.label, 12); if (label === null || !LABEL_RE.test(label)) return fail('card.buttons[].label 非法')
+        const action = str(b.action, 40); if (action === null || !ID_RE.test(action)) return fail('card.buttons[].action 非法')
+        let payload: Record<string, string | number | boolean> = {}
+        if (b.payload !== undefined) {
+          if (!isObj(b.payload)) return fail('card.buttons[].payload 不是对象')
+          for (const [k, v] of Object.entries(b.payload)) {
+            if (!ID_RE.test(k)) return fail(`card.buttons[].payload 键 "${k}" 非法`)
+            if (typeof v === 'string') { if (v.length > 80) return fail('payload 字符串过长'); payload[k] = v }
+            else if (typeof v === 'number' && Number.isFinite(v) || typeof v === 'boolean') payload[k] = v
+            else return fail(`card.buttons[].payload.${k} 类型非法`)
+          }
+        }
+        buttons = [...buttons, { label, action, payload }]
+      }
+    }
+    return { ok: true, widget: { type: 'card', title, body, tone, buttons } }
+  }
+  return fail(`未知 type "${String(type)}"（支持：circuit / plot / card）`)
+}
+
+/** 受限表达式求值：不跑 JS。只认数字、x、参数名、+ - * / ^ 和括号、白名单函数。递归下降，编译期拒绝一切越界 token。 */
+export type ExprDiag = { ok: true; fn: (vars: Record<string, number>) => number | null } | { ok: false; reason: string }
+/** 诊断版：返回失败原因而不是静默 null。渲染器用它把原因画在图上。 */
+export function compileExprDiag(expr: string, paramNames: string[]): ExprDiag {
+  const bad = (reason: string): ExprDiag => ({ ok: false, reason })
+  if (typeof expr !== 'string') return bad('expr 不是字符串')
+  if (!/^[A-Za-z0-9_+\-*/^().\s]{1,120}$/.test(expr)) {
+    const bad_ch = [...expr].find((c) => !/[A-Za-z0-9_+\-*/^().\s]/.test(c))
+    return bad(`非法字符 U+${bad_ch?.codePointAt(0)?.toString(16).toUpperCase()} "${bad_ch}"`)
+  }
+  const FN: Record<string, (n: number) => number> = { sin: Math.sin, cos: Math.cos, tan: Math.tan, sqrt: Math.sqrt, abs: Math.abs, exp: Math.exp, log: Math.log, ln: Math.log }
+  const CONST: Record<string, number> = { pi: Math.PI, e: Math.E }
+  if (!/^[A-Za-z0-9_+\-*/^().\s]{1,120}$/.test(expr)) return () => null
+  const tokens = expr.match(/([A-Za-z_]+|\d+\.?\d*|[+\-*/^()])/g)
+  if (tokens === null) return bad('tokenizer 返回空')
+  if (tokens.join('') !== expr.replace(/\s+/g, '')) return bad(`token 拼接不等于原文: tokens=[${tokens.join(',')}]`)
+  if (paramNames.some((n) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(n))) return bad(`paramNames 非法: ${JSON.stringify(paramNames)}`)
+
+  type Node = { k: 'num'; v: number } | { k: 'var'; name: string } | { k: 'un'; op: '-'; a: Node } | { k: 'bin'; op: string; a: Node; b: Node } | { k: 'call'; fn: string; a: Node }
+  let pos = 0
+  const peek = () => tokens[pos]
+  const next = () => tokens[pos++]
+  const isIdent = (t: string | undefined) => t !== undefined && /^[A-Za-z_]/.test(t)
+  const isNum = (t: string | undefined) => t !== undefined && /^\d/.test(t)
+
+  function primary(): Node | null {
+    const t = next()
+    if (t === undefined) return null
+    if (t === '(') { const e = expr0(); return next() === ')' ? e : null }
+    if (t === '-') { const a = primary(); return a === null ? null : { k: 'un', op: '-', a } }
+    if (t === '+') return primary()
+    if (isNum(t)) return { k: 'num', v: parseFloat(t) }
+    if (isIdent(t)) {
+      if (peek() === '(') {
+        if (FN[t] === undefined) return null
+        next(); const a = expr0(); if (a === null || next() !== ')') return null
+        return { k: 'call', fn: t, a }
+      }
+      if (t === 'x' || paramNames.includes(t) || CONST[t] !== undefined) return { k: 'var', name: t }
+      return null
+    }
+    return null
+  }
+  function power(): Node | null {
+    let a = primary(); if (a === null) return null
+    while (peek() === '^') { next(); const b = primary(); if (b === null) return null; a = { k: 'bin', op: '^', a, b } }
+    return a
+  }
+  function term(): Node | null {
+    let a = power(); if (a === null) return null
+    while (peek() === '*' || peek() === '/') { const op = next()!; const b = power(); if (b === null) return null; a = { k: 'bin', op, a, b } }
+    return a
+  }
+  function expr0(): Node | null {
+    let a = term(); if (a === null) return null
+    while (peek() === '+' || peek() === '-') { const op = next()!; const b = term(); if (b === null) return null; a = { k: 'bin', op, a, b } }
+    return a
+  }
+  const root = expr0()
+  if (root === null) return bad(`解析失败 @token[${pos}]=${JSON.stringify(tokens[pos])} tokens=[${tokens.join(',')}]`)
+  if (pos !== tokens.length) return bad(`残余 token @${pos}: ${JSON.stringify(tokens.slice(pos))}`)
+
+  let lastReason = ''
+  const evalNode = (n: Node, vars: Record<string, number>): number | null => {
+    switch (n.k) {
+      case 'num': return n.v
+      case 'var': { const v = n.name === 'x' ? vars.x : CONST[n.name] ?? vars[n.name]; if (typeof v !== 'number' || !Number.isFinite(v)) { lastReason = `变量 ${n.name} 非数字: ${typeof v} ${String(v).slice(0,20)}`; return null } return v }
+      case 'un': { const a = evalNode(n.a, vars); return a === null ? null : -a }
+      case 'call': { const a = evalNode(n.a, vars); if (a === null) return null; const r = FN[n.fn]!(a); return Number.isFinite(r) ? r : null }
+      case 'bin': {
+        const a = evalNode(n.a, vars), b = evalNode(n.b, vars); if (a === null || b === null) return null
+        let r: number
+        if (n.op === '+') r = a + b; else if (n.op === '-') r = a - b; else if (n.op === '*') r = a * b
+        else if (n.op === '/') r = a / b; else r = Math.pow(a, b)
+        return Number.isFinite(r) ? r : null
+      }
+    }
+  }
+  const fn = (vars: Record<string, number>): number | null => { lastReason = ''; const r = evalNode(root, vars); if (r === null && !lastReason) lastReason = '运算结果非有限数（如除零/溢出）'; return r }
+  fn.reason = () => lastReason
+  return { ok: true, fn }
+}
+export function compileExpr(expr: string, paramNames: string[]): (vars: Record<string, number>) => number | null {
+  const d = compileExprDiag(expr, paramNames)
+  return d.ok ? d.fn : () => null
+}
+
+/** 逻辑表达式求值（仅 0/1 变量，支持 & | ^ ! 和括号）。解析失败返回 null。 */
+export function evalLogic(expr: string, vars: Record<string, number>): number | null {
+  const toks = expr.match(/[A-Za-z_][A-Za-z0-9_]*|[01]|[&|^!()]/g)
+  if (toks === null || toks.join('') !== expr.replace(/\s+/g, '')) return null
+  const out: string[] = []; const ops: string[] = []
+  const prec: Record<string, number> = { '|': 1, '^': 2, '&': 3, '!': 4 }
+  let prev: string | null = null
+  for (const t of toks) {
+    if (/^[A-Za-z_01]/.test(t)) {
+      if (prev !== null && /[A-Za-z_01)]/.test(prev)) return null
+      out.push(t)
+    } else if (t === '(') { ops.push(t) }
+    else if (t === ')') { while (ops.length && ops[ops.length - 1] !== '(') out.push(ops.pop()!); if (ops.pop() === undefined) return null }
+    else {
+      while (ops.length) { const top = ops[ops.length - 1]!; if (top === '(') break; if (prec[top]! >= prec[t]!) out.push(ops.pop()!); else break }
+      ops.push(t)
+    }
+    prev = t
+  }
+  while (ops.length) { const op = ops.pop()!; if (op === '(') return null; out.push(op) }
+  const st: number[] = []
+  for (const t of out) {
+    if (/^[01]$/.test(t)) { st.push(+t); continue }
+    if (/^[A-Za-z_]/.test(t)) { const v = Object.prototype.hasOwnProperty.call(vars, t) ? vars[t] : undefined; if (typeof v !== 'number' || !Number.isFinite(v)) return null; st.push(v); continue }
+    if (t === '!') { const a = st.pop(); if (a === undefined) return null; st.push(a ? 0 : 1); continue }
+    const b = st.pop(), a = st.pop(); if (a === undefined || b === undefined) return null
+    if (t === '&') st.push(a & b); else if (t === '|') st.push(a | b); else if (t === '^') st.push(a ^ b); else return null
+  }
+  const r = st.pop(); return st.length === 0 && r !== undefined ? r : null
+}
+

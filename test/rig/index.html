@@ -1,0 +1,26 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>widget rig</title>
+<style>
+  body { margin:0; background:#f7f7f5; font:15px/1.6 -apple-system,"PingFang SC",sans-serif; padding:24px 18px; }
+  .shell { max-width: 760px; margin: 0 auto; }
+  h2 { font-size: 13px; color:#6b6a66; font-weight:600; margin: 24px 0 4px; }
+  .md-code-block pre { font:11px/1.4 ui-monospace,monospace; color:#8a8880; max-height:90px; overflow:auto; background:#efeee9; border-radius:6px; padding:6px 8px; }
+  :root {
+    --dsw-alias-text:#1f1f1d; --dsw-alias-text-muted:#6b6a66; --dsw-alias-border:#d9d7d1;
+    --dsw-alias-surface:#ffffff; --dsw-alias-surface-2:#f1f0ec; --dsw-alias-primary:#0b7a52;
+    --dsw-alias-background:#f7f7f5; --dsw-alias-danger:#b42318; --dsw-alias-success:#0b7a52; --dsw-alias-warning:#c98a1b;
+  }
+</style></head>
+<body><div class="shell">
+  <h2>1. 循环生成 60 段曲线</h2>
+  <div class="md-code-block"><pre><code>{&quot;type&quot;: &quot;program&quot;, &quot;title&quot;: &quot;正弦曲线 · 60 段循环生成&quot;, &quot;src&quot;: &quot;var out = [];\nfor (var i = 0; i &lt; 60; i++) {\n  var x1 = i * 5, x2 = (i + 1) * 5;\n  var y1 = 90 - Math.sin(i / 6) * 70, y2 = 90 - Math.sin((i + 1) / 6) * 70;\n  out.push({ p: &#x27;line&#x27;, x1: x1, y1: y1, x2: x2, y2: y2, stroke: &#x27;primary&#x27;, sw: 2 });\n}\nout.push({ p: &#x27;line&#x27;, x1: 0, y1: 90, x2: 305, y2: 90, stroke: &#x27;muted&#x27;, sw: 1, dash: &#x27;4,4&#x27; });\nout.push({ p: &#x27;text&#x27;, x: 0, y: 14, t: &#x27;y = sin(x) · 振幅 70 · 周期 12π&#x27;, size: 11, fill: &#x27;muted&#x27; });\nreturn out;&quot;}</code></pre></div>
+  <h2>2. 嵌套循环 + 字符串拼接</h2>
+  <div class="md-code-block"><pre><code>{&quot;type&quot;: &quot;program&quot;, &quot;title&quot;: &quot;点阵 · 嵌套循环 + 取模配色&quot;, &quot;src&quot;: &quot;var out = [];\nvar cols = 12, rows = 5;\nfor (var r = 0; r &lt; rows; r++) {\n  for (var c = 0; c &lt; cols; c++) {\n    var i = r * cols + c;\n    var color = i % 3 === 0 ? &#x27;primary&#x27; : i % 3 === 1 ? &#x27;danger&#x27; : &#x27;success&#x27;;\n    out.push({ p: &#x27;circle&#x27;, cx: 18 + c * 24, cy: 18 + r * 24, r: 6, fill: color });\n  }\n}\nout.push({ p: &#x27;text&#x27;, x: 18, y: 18 + rows * 24 + 6, t: cols + &#x27; × &#x27; + rows + &#x27; = &#x27; + (cols * rows) + &#x27; 个点，按 i % 3 分三色&#x27;, size: 11, fill: &#x27;muted&#x27; });\nreturn out;&quot;}</code></pre></div>
+  <h2>3. 超时保护</h2>
+  <div class="md-code-block"><pre><code>{&quot;type&quot;: &quot;program&quot;, &quot;title&quot;: &quot;死循环（应超时降级）&quot;, &quot;src&quot;: &quot;while (true) {}\nreturn [];&quot;, &quot;timeoutMs&quot;: 800}</code></pre></div>
+  <h2>4. 输出校验</h2>
+  <div class="md-code-block"><pre><code>{&quot;type&quot;: &quot;program&quot;, &quot;title&quot;: &quot;非法输出（应被校验拦截）&quot;, &quot;src&quot;: &quot;return [{ p: &#x27;script&#x27;, code: &#x27;alert(1)&#x27; }];&quot;}</code></pre></div>
+  <h2>5. 沙箱能力探测</h2>
+  <div class="md-code-block"><pre><code>{&quot;type&quot;: &quot;program&quot;, &quot;title&quot;: &quot;越权探测（fetch 应为 undefined）&quot;, &quot;src&quot;: &quot;return [{ p: &#x27;text&#x27;, x: 0, y: 20, t: &#x27;fetch: &#x27; + typeof fetch + &#x27; | Worker: &#x27; + typeof Worker + &#x27; | XHR: &#x27; + typeof XMLHttpRequest + &#x27; | importScripts: &#x27; + typeof importScripts, size: 12 }];&quot;}</code></pre></div>
+</div>
+<script type="module" src="./dist/rig.js"></script>
+</body></html>
