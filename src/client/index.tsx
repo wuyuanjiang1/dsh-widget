@@ -1,20 +1,6 @@
-/**
- * Client 半：DOM 围栏通道。
- *
- * DSH 原生没有"代码块自定义渲染"的 slot；做法（与 dsh-genui 相同）是观察对话 DOM，
- * 找到 ```widget 围栏对应的代码块，解析其 JSON，通过校验后在旁边挂一棵 React 树，
- * 并隐藏宿主原来的代码块。
- *
- * 语言识别走两条路：
- *  1. 宿主暴露了语言标签（部分宿主会显示）→ 直接比对 widget。
- *  2. 宿主对未知语言只显示通用文案（"Code block"/"代码块"/…）→ 对这类块做**内容识别**：
- *     正文能 JSON.parse 且 type ∈ {circuit,plot,card} 且通过校验器 → 接管。
- * 内容识别比读 ChatSnapshot 更稳（不依赖 uiConversation/mdast/locale），
- * 安全性不变：校验器仍是唯一闸门，不过校验不画。
- *
- * 回传：action 走 ctx.sessions.scope(sessionId).get('conversation').send(text)，
- * 文本形如 `[widget-action] {"action":...,"payload":...}`，模型据此推进对话。
- */
+/** Native Chat fence layers. The DOM adapter is for older DSH hosts without a fence slot. */
+import { disposeSharedSandbox } from './sandbox.ts'
+import { DemoFence, type Fence } from './demo.tsx'
 import { createElement as h, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import type { Context } from '@deepseek-ai/cordis'
@@ -92,6 +78,16 @@ function sessionIdOf(block: Element): string | null {
   return null
 }
 
+function renderWidget(w: Widget, onAction: (action: string, payload: Record<string, unknown>) => void) {
+  return w.type === 'math' ? h(MathView, { latex: (w as unknown as { latex: string }).latex, display: (w as unknown as { display?: boolean }).display !== false })
+      : w.type === 'circuit' ? h(CircuitView, { spec: w, onAction })
+      : w.type === 'plot' ? h(PlotView, { spec: w })
+      : w.type === 'program' ? h(ProgramView, { spec: w as unknown as Program })
+      : w.type === 'graph' ? h(GraphView, { spec: w as unknown as GraphSpec, onAction })
+      : w.type === 'prims' ? h(PrimView, { prims: (w as unknown as { prims: import('../shared/prims.ts').Prim[] }).prims, state: (w as unknown as { state?: unknown }).state })
+      : h(CardView, { spec: w, onAction })
+}
+
 function mount(block: HTMLElement, send: ActionHandler, outcome: { widget: Widget } | { error: string }): void {
   // 同一代码块只保留一个 host：重复扫描/HMR 重载都不会产生第二张卡
   const prev = block.previousElementSibling
@@ -115,14 +111,7 @@ function mount(block: HTMLElement, send: ActionHandler, outcome: { widget: Widge
   }
   if ('widget' in outcome) {
     const w = outcome.widget
-    safeRender(
-      w.type === 'math' ? h(MathView, { latex: (w as unknown as { latex: string }).latex, display: (w as unknown as { display?: boolean }).display !== false })
-      : w.type === 'circuit' ? h(CircuitView, { spec: w, onAction })
-      : w.type === 'plot' ? h(PlotView, { spec: w })
-      : w.type === 'program' ? h(ProgramView, { spec: w as unknown as Program })
-      : w.type === 'graph' ? h(GraphView, { spec: w as unknown as GraphSpec, onAction })
-      : w.type === 'prims' ? h(PrimView, { prims: (w as unknown as { prims: import('../shared/prims.ts').Prim[] }).prims, state: (w as unknown as { state?: unknown }).state })
-      : h(CardView, { spec: w, onAction }))
+    safeRender(renderWidget(w, onAction))
     block.setAttribute('data-widget-hidden', '1')
     block.style.display = 'none'
   } else {
@@ -167,6 +156,13 @@ export function installDomFenceRenderer(send: ActionHandler): () => void {
   let dirty = true
   const obs = new MutationObserver((muts) => {
     for (const m of muts) {
+      // 旧版适配器自行创建 React 根，宿主移除整段会话时也必须卸载它们。
+      for (const node of m.removedNodes) {
+        if (!(node instanceof HTMLElement) || node.isConnected) continue
+        const unmount = (el: Element) => (el as Element & { _root?: Root })._root?.unmount()
+        if (node.matches('.wt-host')) unmount(node)
+        node.querySelectorAll('.wt-host').forEach(unmount)
+      }
       if (m.addedNodes.length === 0) continue
       dirty = true
       for (const n of m.addedNodes) if (n instanceof HTMLElement) scan(n)
@@ -191,12 +187,34 @@ export function installDomFenceRenderer(send: ActionHandler): () => void {
     scan(document.body)
   }, 2000)
   return () => {
+    document.removeEventListener('DOMContentLoaded', attach)
     obs.disconnect(); clearInterval(timer)
-    document.querySelectorAll(`[${MOUNT_ATTR}]`).forEach((el) => { (el as Element & { _root?: Root })._root?.unmount(); el.remove() })
+    document.querySelectorAll<HTMLElement>('.wt-host').forEach(el => {
+      ;(el as Element & { _root?: Root })._root?.unmount()
+      el.remove()
+    })
+    document.querySelectorAll<HTMLElement>(`[${MOUNT_ATTR}],[${SKIP_ATTR}]`).forEach(el => {
+      if (el.hasAttribute('data-widget-hidden')) { el.style.removeProperty('display'); el.removeAttribute('data-widget-hidden') }
+      el.removeAttribute(MOUNT_ATTR)
+      el.removeAttribute(SKIP_ATTR)
+    })
   }
 }
 
-export const inject = ['sessions']
+export const inject = ['sessions', 'slots', 'configForms']
+const FENCE_SLOT = 'conversation.chat.markdown.fence'
+
+function WidgetFence({code, streaming, children, onWidgetAction}: Fence & {
+  onWidgetAction: (a:string,p:Record<string,unknown>)=>void
+}) {
+  if (streaming) return children
+  const result = widgetOf(code.trim())
+  if (!result) return children
+  return h('div', {className:'wt-host', key:code},
+    h('style', null, css + tagCss),
+    'error' in result ? h(Diagnostic, {error:result.error}) : renderWidget(result.widget,onWidgetAction),
+    'error' in result ? children : null)
+}
 
 export function apply(ctx: Context): () => void {
   const send: ActionHandler = (sessionId, action, payload) => {
@@ -206,7 +224,27 @@ export function apply(ctx: Context): () => void {
     if (conversation === undefined) return
     void conversation.send(`[widget-action] ${JSON.stringify({ action, payload })}`).catch(() => {})
   }
-  const dispose = installDomFenceRenderer(send)
-  console.info('[widget] client active; fence=widget')
-  return dispose
+  let legacy: (()=>void) | undefined
+  let native = false
+  if (!ctx.slots) {
+    const dispose = installDomFenceRenderer(send)
+    return () => { dispose(); disposeSharedSandbox() }
+  }
+  ctx.slots.inject(FENCE_SLOT, () => {
+    native = true
+    legacy?.()
+    legacy = undefined
+    const register = (key: string, layer: typeof WidgetFence | typeof DemoFence, inject: (id:string)=>unknown) =>
+      ctx.slots.register({name:FENCE_SLOT,key,id:'@wuyuan/dsh-widget/fence/'+key,inject},layer)
+    const disposers = [
+      register('widget', WidgetFence, id => ({onWidgetAction:(a:string,p:Record<string,unknown>)=>send(id,a,p)})),
+      ...['widget-html','widget-3d'].map(key => register(key, DemoFence, () => ({
+        hooks: {interactivePreview:ctx.configForms.developerTools.enabled},
+      }))),
+    ]
+    return () => { for (const dispose of disposers) dispose() }
+  })
+  // Older hosts can still render JSON. Never infer executable HTML from the DOM.
+  const timer = setTimeout(() => { if (!native) legacy = installDomFenceRenderer(send) }, 1500)
+  return () => { clearTimeout(timer); legacy?.(); disposeSharedSandbox() }
 }

@@ -91,7 +91,9 @@ export type Sandbox = {
 
 export function createSandbox(container: HTMLElement): Sandbox {
   let iframe: HTMLIFrameElement | null = null
-  let ready: Promise<void> | null = null
+  let ready: Promise<boolean> | null = null
+  let readyGate: ((ok: boolean) => void) | null = null
+  let bootTimer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
   const pending = new Map<string, { resolve: (r: RunResult) => void; timer: ReturnType<typeof setTimeout> }>()
 
@@ -99,6 +101,9 @@ export function createSandbox(container: HTMLElement): Sandbox {
     for (const [, p] of pending) { clearTimeout(p.timer); p.resolve({ ok: false, reason: '沙箱已销毁' }) }
     pending.clear()
     if (iframe !== null) { iframe.remove(); iframe = null }
+    clearTimeout(bootTimer)
+    readyGate?.(false)
+    readyGate = null
     ready = null
   }
 
@@ -106,7 +111,12 @@ export function createSandbox(container: HTMLElement): Sandbox {
     if (iframe === null || ev.source !== iframe.contentWindow) return
     const m = ev.data as { __wt?: number; kind?: string; id?: string; ok?: boolean; json?: string; error?: string } | null
     if (m === null || m.__wt !== 1) return
-    if (m.kind === 'ready') { readyGate?.(); return }
+    if (m.kind === 'ready') {
+      clearTimeout(bootTimer)
+      readyGate?.(true)
+      readyGate = null
+      return
+    }
     if (m.kind === 'result' && m.id !== undefined) {
       const p = pending.get(m.id)
       if (p === undefined) return
@@ -114,11 +124,12 @@ export function createSandbox(container: HTMLElement): Sandbox {
       p.resolve(m.ok === true && typeof m.json === 'string' ? { ok: true, json: m.json } : { ok: false, reason: m.error ?? '未知错误' })
     }
   }
-  let readyGate: (() => void) | null = null
+  window.addEventListener('message', onMessage)
 
-  const boot = (): Promise<void> => {
+  const boot = (): Promise<boolean> => {
     if (ready !== null) return ready
-    ready = new Promise<void>((res) => {
+    ready = new Promise<boolean>((res) => {
+      bootTimer = setTimeout(destroy, 2000)
       readyGate = res
       const el = document.createElement('iframe')
       el.setAttribute('sandbox', 'allow-scripts')
@@ -134,28 +145,27 @@ export function createSandbox(container: HTMLElement): Sandbox {
   return {
     async run(src, timeoutMs, names = [], values = {}) {
       if (disposed) return { ok: false, reason: '沙箱已销毁' }
-      window.addEventListener('message', onMessage)
-      try {
-        // 必须等 ready 再发消息（对着未加载完的 iframe 投递会丢）
-        const booted = await Promise.race([
-          boot().then(() => true),
-          new Promise<boolean>((res) => setTimeout(() => res(false), 2000)),
-        ])
-        if (!booted || iframe === null) { destroy(); return { ok: false, reason: '沙箱引导超时' } }
-        const id = 'wt' + (++seq) + Math.random().toString(36).slice(2, 8)
-        return await new Promise<RunResult>((resolve) => {
-          const timer = setTimeout(() => {
-            pending.delete(id)
-            // 超时视为沙箱被卡死：销毁它，下次重建（死循环无法从外部打断 Worker）
-            resolve({ ok: false, reason: `超时 ${timeoutMs}ms，沙箱已终止` })
-            destroy()
-          }, timeoutMs + 200)
-          pending.set(id, { resolve, timer })
-          iframe.contentWindow?.postMessage({ __wt: 1, kind: 'run', id, src, names, values }, '*')
-        })
-      } finally {
-        if (pending.size === 0) window.removeEventListener('message', onMessage)
-      }
+      // 同一个 iframe 只等待一次启动，销毁时也释放所有正在等待的调用。
+      const started = boot()
+      if (!await started || started !== ready || !iframe?.contentWindow)
+        return { ok: false, reason: disposed ? '沙箱已销毁' : '沙箱引导超时' }
+      const target = iframe.contentWindow
+      const id = 'wt' + (++seq) + Math.random().toString(36).slice(2, 8)
+      return new Promise<RunResult>((resolve) => {
+        const timer = setTimeout(() => {
+          pending.delete(id)
+          resolve({ ok: false, reason: `超时 ${timeoutMs}ms，沙箱已终止` })
+          destroy()
+        }, timeoutMs + 200)
+        pending.set(id, { resolve, timer })
+        try {
+          target.postMessage({ __wt: 1, kind: 'run', id, src, names, values }, '*')
+        } catch (error) {
+          pending.delete(id)
+          clearTimeout(timer)
+          resolve({ ok: false, reason: String(error) })
+        }
+      })
     },
     dispose() {
       disposed = true
@@ -196,12 +206,16 @@ export function getSharedSandbox(): Sandbox {
   sharedReaper = setInterval(() => {
     if (shared === null) return
     if (Date.now() - sharedLastUsed < IDLE_MS) return
-    shared.dispose(); shared = null
-    sharedHost?.remove(); sharedHost = null
-    if (sharedReaper !== null) { clearInterval(sharedReaper); sharedReaper = null }
+    disposeSharedSandbox()
   }, 15_000)
   return shared
 }
 
-/** 记录一次使用（由调用方在 run 前后调用）。 */
-export function touchSharedSandbox(): void { sharedLastUsed = Date.now() }
+export function disposeSharedSandbox(): void {
+  if (sharedReaper !== null) clearInterval(sharedReaper)
+  sharedReaper = null
+  shared?.dispose()
+  shared = null
+  sharedHost?.remove()
+  sharedHost = null
+}

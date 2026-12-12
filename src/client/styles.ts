@@ -1,6 +1,6 @@
 /** 可复用的样式：用宿主 --dsw-* 主题 token，不写死颜色。 */
 export const css = `
-.wt-root { font-family: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif); color: var(--dsw-alias-label-primary, #1f2328); background: var(--dsw-alias-bg-layer-1, #ffffff); border: 1px solid var(--dsw-alias-border-l2, #d4d7dc); border-radius: 10px; padding: 14px 16px; margin: 10px 0; font-size: 14px; line-height: 1.5; }
+.wt-root { font-family: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif); color: var(--dsw-alias-label-primary, #1f2328); background: var(--dsw-alias-bg-layer-1, #ffffff); border: 1px solid var(--dsw-alias-border-l2, #d4d7dc); border-radius: 16px; padding: 18px 20px; margin: 14px 0; font-size: 14px; line-height: 1.5; }
 .wt-title { font-weight: 650; font-size: 15px; margin: 0 0 8px; }
 .wt-math { font-size: 1.02em; color: inherit; overflow-x: auto; overflow-y: hidden; }
 .wt-math-block { margin: 6px 0 10px; }
@@ -79,7 +79,7 @@ export const programCss = `
 `
 export const cssWithLogic = css + primCss + programCss + btnCss
 export const tagCss = `
-.wt-warn { font-size: 11px; color: #b45309; margin-top: 6px; opacity: .9; }.wt-tag { font-size: 10px; color: var(--dsw-alias-label-secondary, #6b7280); opacity: .55; margin-top: 6px; letter-spacing: .02em; }`
+.wt-warn { font-size: 11px; color: #b45309; margin-top: 6px; opacity: .9; }.wt-tag { display:none; font-size: 10px; color: var(--dsw-alias-label-secondary, #6b7280); opacity: .55; margin-top: 6px; letter-spacing: .02em; }`
 export const logicCss = `
 .wt-logic { display: block; width: 100%; height: auto; max-width: 100%; margin-top: 8px; }
 .wt-logic .wt-wire { fill: none; stroke: var(--dsw-alias-border-l2, #d4d7dc); stroke-width: 2; stroke-linejoin: round; transition: stroke .15s, stroke-width .15s; }

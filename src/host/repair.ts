@@ -46,7 +46,8 @@ export function extractWidgetFences(text: string): string[] {
   const lines = text.split('\n')
   const bodies: string[] = []
   for (let i = 0; i < lines.length; i++) {
-    if (!/^\s*```+\s*widget\s*$/i.test(lines[i]!)) continue
+    // DSH 按首个词匹配语言。模型偶尔会像 HTML 演示一样在 widget 后追加标题。
+    if (!/^\s*```+\s*widget(?:\s+[^`]*)?$/i.test(lines[i]!)) continue
     const body: string[] = []
     let j = i + 1
     while (j < lines.length && !/^\s*```+\s*$/.test(lines[j]!)) { body.push(lines[j]!); j++ }

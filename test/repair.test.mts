@@ -10,6 +10,8 @@ const badPrim = '{"type":"prims","items":[{"p":"script","code":"x"}]}'
 
 const text = ['说明', '```widget', good, '```', '中间文字', '```widget', badField, '```', '```widget', badPrim, '```'].join('\n')
 const fences = extractWidgetFences(text)
+const titled = ['```widget y = 1/(x - a)', badField, '```', '```widget-html 点阵', '<canvas></canvas>', '```', '```widget-3d 地球', '<div></div>', '```'].join('\n')
+t('带标题的普通 widget 也要预检，跳过 HTML 和 3D', extractWidgetFences(titled).length === 1 && planRepair(titled, new Set())[0]?.type === 'plot')
 t('抽出 3 个围栏', fences.length === 3, `got ${fences.length}`)
 t('合法围栏通过', validateFenceBody(good).ok)
 t('未知字段被拒', !validateFenceBody(badField).ok && /未知字段/.test((validateFenceBody(badField) as any).detail))

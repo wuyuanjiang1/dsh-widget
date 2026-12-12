@@ -4,13 +4,22 @@
  *  lib/client.js  — Client 半（CJS，浏览器），走 window.__ModuleLoader__.load 协议
  * React / react-dom 保持 external，由宿主模块表提供，避免双 React。
  */
-import { rm, mkdir } from 'node:fs/promises'
+import { rm, mkdir, copyFile } from 'node:fs/promises'
 import { build } from 'tsdown'
+import { build as bundle } from 'esbuild'
+
+// Ship one offline Three.js runtime as source text. Only a running 3D iframe evaluates it.
+const three = await bundle({
+  stdin: { contents: `export * from 'three'; export { OrbitControls } from 'three/addons/controls/OrbitControls.js'`, resolveDir: process.cwd() },
+  format: 'iife', globalName: 'THREE', platform: 'browser', target: 'es2022',
+  bundle: true, minify: true, write: false, legalComments: 'inline',
+})
 
 await rm('lib', { recursive: true, force: true })
 await mkdir('lib', { recursive: true })
 
 const define = {
+  __WIDGET_THREE__: JSON.stringify(three.outputFiles[0].text),
   'process.env.NODE_ENV': JSON.stringify('production'),
   'import.meta.env.MODE': JSON.stringify('production'),
   'import.meta.env': JSON.stringify({ MODE: 'production' }),
@@ -24,7 +33,7 @@ await build({
 
 await build({
   name: 'client', entry: { client: 'src/client/index.tsx' }, outDir: 'lib', format: ['cjs'],
-  platform: 'browser', dts: false, clean: false, sourcemap: false, minify: true,
+  platform: 'neutral', inputOptions: { platform: 'browser' }, dts: false, clean: false, sourcemap: false, minify: true,
   deps: { neverBundle: ['react', 'react/jsx-runtime', 'react-dom/client', '@deepseek-ai/cordis'], alwaysBundle: (id) => !/^react(-dom)?(\/|$)|^@deepseek-ai\/cordis$/.test(id) },
   define,
   outputOptions: {
@@ -34,4 +43,5 @@ await build({
     intro: 'var module = { exports: {} }; var exports = module.exports;',
   },
 })
+await copyFile('node_modules/three/LICENSE', 'lib/three-LICENSE.txt')
 console.log('built lib/index.js + lib/client.js')

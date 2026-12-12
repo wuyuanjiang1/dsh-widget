@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { parseSkillFile } from '../src/host/index.ts'
+import { validateFenceBody } from '../src/host/repair.ts'
+import { validateState, evalState } from '../src/shared/state.ts'
 
 let pass = 0, fail = 0
 const t = (name: string, ok: boolean, detail = ''): void => {
@@ -12,6 +14,24 @@ const crlf = lf.replace(/\n/g, '\r\n')
 const bom = '\uFEFF' + crlf
 
 const a = parseSkillFile(lf)
+const examples = [...a.content.matchAll(/^```json\n([\s\S]*?)\n```$/gm)]
+const types = new Set<string>()
+for (const [, body] of examples) {
+  const example = JSON.parse(body!)
+  const result = validateFenceBody(body!)
+  t(`Skill 示例 ${example.type} 通过协议校验`, result.ok, result.ok ? '' : result.detail)
+  types.add(example.type)
+  if (example.state) {
+    const st = validateState(example.state)
+    t(`${example.type} 示例的控件可初始化`, st.ok, st.ok ? '' : st.error)
+    if (st.ok) {
+      const initial = Object.fromEntries(st.spec.controls.map(c => [c.id, c.value]))
+      const { errors } = evalState(st.spec, initial, {})
+      t(`${example.type} 示例的表达式无需外部变量`, errors.length === 0, errors.join(', '))
+    }
+  }
+}
+t('Skill 覆盖七种普通 widget', types.size === 7)
 t('LF 正常解析', a.ok && a.description.includes('widget'), a.description.slice(0, 40))
 
 const b = parseSkillFile(crlf)

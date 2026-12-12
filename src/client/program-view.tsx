@@ -6,12 +6,12 @@
  *  - state.controls：开关/滑块/下拉（像手写 HTML 那样 state → compute → render）
  * 两者的当前值都作为变量注入沙箱；任一变 → 重新求值（共享沙箱 + 内存缓存 + 保留上一帧）。
  */
-import { createElement as h, useEffect, useMemo, useRef, useState } from 'react'
+import { createElement as h, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import type { Program } from '../shared/program.ts'
 import type { Prim } from '../shared/prims.ts'
 import { validatePrimsPartial } from '../shared/prims.ts'
 import { validateState, type Control } from '../shared/state.ts'
-import { getSharedSandbox, touchSharedSandbox } from './sandbox.ts'
+import { getSharedSandbox, type RunResult } from './sandbox.ts'
 import { cacheGet, cacheSet } from './program-cache.ts'
 import { PrimView } from './prim-view.tsx'
 import { BUILD_TAG } from './build-tag.ts'
@@ -37,11 +37,12 @@ function parsePrims(json: string): Parsed {
   return { ok: true, prims: v.prims, dropped: v.dropped }
 }
 
-type Job = { key: string; src: string; timeoutMs: number; names: string[]; values: Record<string, number | string> }
+const NO_CONTROLS: Control[] = []
 
 export function ProgramView({ spec }: { spec: Program }) {
-  const inflightRef = useRef(false)
-  const latestRef = useRef<Job | null>(null)
+  const host = useRef<HTMLDivElement>(null)
+  const [visible, setVisible] = useState(() => !document.hidden && typeof IntersectionObserver === 'undefined')
+  const inflightRef = useRef<{ key: string; result: Promise<RunResult> } | null>(null)
   const settledKeyRef = useRef<string | null>(null)
   const hasPrimsRef = useRef(false)
 
@@ -52,7 +53,7 @@ export function ProgramView({ spec }: { spec: Program }) {
   const [pv, setPv] = useState<Record<string, number>>(() => Object.fromEntries(spec.params.map((p) => [p.name, p.value])))
 
   const stateSpec = useMemo(() => (spec.state === undefined ? undefined : validateState(spec.state)), [spec.state])
-  const controls: Control[] = stateSpec?.ok === true ? stateSpec.spec.controls : []
+  const controls: Control[] = stateSpec?.ok === true ? stateSpec.spec.controls : NO_CONTROLS
   const stateError = stateSpec !== undefined && stateSpec.ok === false ? stateSpec.error : null
   const [ctrl, setCtrl] = useState<Record<string, number | string>>(() => Object.fromEntries(controls.map((c) => [c.id, c.value])))
 
@@ -66,48 +67,80 @@ export function ProgramView({ spec }: { spec: Program }) {
     return v
   }, [pv, ctrl, controls])
 
-  const names = useMemo(() => [...spec.params.map((p) => p.name), ...controls.map((c) => c.id)], [spec.params, controls])
   const key = useMemo(() => spec.src + '|' + JSON.stringify(values), [spec.src, values])
 
   useEffect(() => {
-    const job: Job = { key, src: spec.src, timeoutMs: spec.timeoutMs, names, values }
-    latestRef.current = job
+    let inView = typeof IntersectionObserver === 'undefined'
+    const sync = () => setVisible(inView && !document.hidden)
+    const observer = inView ? null : new IntersectionObserver(([entry]) => {
+      inView = entry.isIntersecting
+      sync()
+    })
+    observer?.observe(host.current!)
+    document.addEventListener('visibilitychange', sync)
+    sync()
+    return () => {
+      observer?.disconnect()
+      document.removeEventListener('visibilitychange', sync)
+    }
+  }, [])
 
+  useEffect(() => {
+    if (!visible || settledKeyRef.current === key) return
+    let cancelled = false
+    const active = () => !cancelled && host.current?.isConnected && !document.hidden
     const apply = (p: Parsed) => {
-      if (settledKeyRef.current === job.key) return   // 同一 key 不重复 setState（防自循环）
-      settledKeyRef.current = job.key
-      if (p.ok) { setPrims(p.prims); setErr(null); setDropped(p.dropped ?? null); hasPrimsRef.current = true } else { setErr(p.reason); setDropped(null) }
+      settledKeyRef.current = key
+      if (p.ok) {
+        setPrims(p.prims)
+        setErr(null)
+        setDropped(p.dropped ?? null)
+        hasPrimsRef.current = true
+      } else {
+        setErr(p.reason)
+        setDropped(null)
+      }
       setBusy(false)
     }
 
-    const hit = cacheGet(job.key)
-    if (hit !== null) {
-      const parsed = parsePrims(hit)
-      if (parsed.ok) { apply(parsed); return }
+    // 每次 effect 只负责自己的输入。等待期间再次拖动或卸载，旧任务不再排队或提交结果。
+    const evaluate = async () => {
+      if (!active()) return
+      const hit = cacheGet(key)
+      if (hit !== null) {
+        const parsed = parsePrims(hit)
+        if (parsed.ok) { apply(parsed); return }
+      }
+      if (!hasPrimsRef.current) setBusy(true)
+      const previous = inflightRef.current
+      if (previous && previous.key !== key) {
+        await previous.result
+        if (!active()) return
+      }
+      // 快速从 A 切到 B 再回到 A 时，复用尚未返回的 A。
+      const task = previous?.key === key ? previous : {
+        key,
+        result: getSharedSandbox().run(spec.src, spec.timeoutMs, Object.keys(values), values)
+          .catch((error): RunResult => ({ ok: false, reason: String(error) })),
+      }
+      inflightRef.current = task
+      const r = await task.result
+      if (inflightRef.current === task) inflightRef.current = null
+      if (!active()) return
+      if (!r.ok) { apply({ ok: false, reason: r.reason }); return }
+      const parsed = parsePrims(r.json)
+      if (parsed.ok) cacheSet(key, r.json)
+      apply(parsed)
     }
-
-    const kick = (): void => {
-      const cur = latestRef.current
-      if (cur === null || inflightRef.current) return
-      inflightRef.current = true
-      if (hasPrimsRef.current === false) setBusy(true)
-      const s = getSharedSandbox()
-      touchSharedSandbox()
-      void s.run(cur.src, cur.timeoutMs, cur.names, cur.values).then((r) => {
-        inflightRef.current = false
-        const newest = latestRef.current
-        if (newest !== null && newest.key === cur.key) {
-          if (r.ok) { const p = parsePrims(r.json); if (p.ok) cacheSet(cur.key, r.json); apply(p) } else apply({ ok: false, reason: r.reason })
-        }
-        if (newest !== null && newest.key !== settledKeyRef.current) kick()
-      })
-    }
-    kick()
-  }, [key, spec.src, spec.timeoutMs, names, values])
+    void evaluate().catch(error => {
+      if (active()) apply({ ok: false, reason: String(error) })
+    })
+    return () => { cancelled = true }
+  }, [visible, key, spec.src, spec.timeoutMs, values])
 
   // width 是卡片宽度上限；height 只是**画布**高度，卡片高度永远由内容决定（否则控件会溢出重叠）
   const widthStyle = spec.width !== undefined ? { maxWidth: spec.width + 'px' } : undefined
-  return h('div', { className: 'wt-root', style: widthStyle },
+  return h('div', { ref: host, className: 'wt-root', style: widthStyle },
     spec.title ? h('div', { className: 'wt-title' }, spec.title) : null,
     spec.note !== undefined ? h('div', { className: 'wt-sub' }, spec.note) : null,
     prims !== null ? h(PrimView, { prims, state: spec.state, controls: false, bare: true, canvas: { width: spec.width, height: spec.height } }) : null,
@@ -151,6 +184,6 @@ function ControlRow({ c, value, onChange }: { c: Control; value: number | string
       h('span', { className: 'vv' }, fmt(Number(value))))
   }
   return h('label', { className: 'wt-slider' }, h('span', null, c.label ?? c.id),
-    h('select', { value: String(value), onChange: (e) => onChange(e.currentTarget.value) }, c.options.map((o) => h('option', { key: o, value: o }, o))),
+    h('select', { value: String(value), onChange: (e: ChangeEvent<HTMLSelectElement>) => onChange(e.currentTarget.value) }, c.options.map((o) => h('option', { key: o, value: o }, o))),
     h('span', { className: 'vv' }))
 }

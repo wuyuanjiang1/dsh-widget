@@ -1,6 +1,6 @@
 {
   "name": "@wuyuan/dsh-widget",
-  "version": "0.5.6",
+  "version": "0.6.0",
   "description": "在 DeepSeek Harness 里说一句「画个 XX」，它就在对话里画出来。能点、能拖、能改，不用切窗口。",
   "type": "module",
   "main": "lib/index.js",
@@ -27,14 +27,16 @@
       "platform": "web",
       "immediately": true,
       "inject": [
-        "@deepseek-ai/dsh-client-ui-conversation"
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-chat",
+        "@deepseek-ai/dsh-client-ui-settings"
       ]
     }
   },
   "scripts": {
     "build": "node build.mjs",
     "build:rig": "node test/rig/build.mjs",
-    "test": "tsx test/prims.test.mts && tsx test/state.test.mts && tsx test/graph.test.mts && tsx test/program.test.mts && tsx test/repair.test.mts && tsx test/runtime-check.test.mts && tsx test/skill.test.mts && tsx test/tex.test.mts && tsx test/math.test.mts",
+    "test": "tsx test/prims.test.mts && tsx test/state.test.mts && tsx test/graph.test.mts && tsx test/program.test.mts && tsx test/repair.test.mts && tsx test/runtime-check.test.mts && tsx test/skill.test.mts && tsx test/tex.test.mts && tsx test/math.test.mts && tsx test/demo.test.mts && tsx test/program-view.test.mts && tsx test/sandbox.test.mts",
     "check": "npm run build && npm test"
   },
   "engines": {
@@ -57,6 +59,7 @@
     "@testing-library/react": "^16.3.3",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "esbuild": "0.28.2",
     "jsdom": "^31.0.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -65,6 +68,7 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "katex": "^0.16.22"
+    "katex": "^0.16.22",
+    "three": "0.187.0"
   }
 }
