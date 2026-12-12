@@ -1,149 +1,141 @@
 # dsh-widget
 
-![poster](docs/poster.png)
+**让 DeepSeek Harness 的回答变成可以动手试的图。** 拖动滑块看曲线变化，逐步播放一次 TCP 握手，或者转动一个三维模型。图和操作都留在对话里。
 
-这个插件让 DeepSeek Harness 能**直接在对话里画交互图**。
+[安装](#安装) · [试试这几句话](#试试这几句话) · [写一个控件](#写一个控件) · [常见问题](#常见问题) · [开发](#开发)
 
-不是贴一张图片，是能点的那种：开关能拨，滑块能拖，数字当场变。
+> 在对话里画一个三维三叶结。拖动旋转，滑块调管径，可以切换线框和复位。只在操作时重绘。
 
-## 用起来什么样
+[![三叶结的实际预览，顶部可切换预览与代码，下方有管径滑块、线框和复位按钮](docs/shots/torus-knot.png)](docs/torus-knot.md)
 
-你就正常提要求，比如：
+[查看上图的完整 3D 示例](docs/torus-knot.md) · 使用插件内置的 Three.js，无需加载 CDN。
 
-> 画个单摆，摆长能调
+## 安装
 
-它会直接给你一张图，旁边有个摆长滑块。你拖一下，摆长和周期都跟着变。
+需要 DeepSeek Harness `^0.2.2-rc.1` 和 Node.js 20 或更高版本。HTML 和 3D 演示在 DSH Desktop `0.2.2-rc.5` 的 Chat 视图中测试过。
 
-再比如：
+**桌面端**　[下载仓库 ZIP](https://github.com/wuyuanjiang1/dsh-widget/archive/refs/heads/main.zip)，解压后打开 DSH 的 **插件 → Add plugin**，选择包含 `package.json` 的目录。仓库已带构建产物，可以直接安装。
 
-> TCP 三次握手画出来
-
-它就给你时序图，点一下走一帧，SYN、SYN+ACK、ACK 依次亮起来。
-
-还有这些：
-
-| | |
-|---|---|
-| ![8 位加法器](docs/shots/adder.png) | ![TCP 三次握手](docs/shots/tcp.png) |
-| 进位怎么传的，点按钮换算例看 | 一步步走完三次握手 |
-| ![有丝分裂](docs/shots/mitosis.png) | ![傅里叶](docs/shots/fourier.png) |
-| 有丝分裂六个阶段，一格一个 | 左边波形，右边频谱 |
-| ![RC 高通](docs/shots/rc-filter.png) | ![米氏方程](docs/shots/michaelis.png) |
-| RC 高通，截止频率可以调 | 米氏方程，渐近线和 Km 都标了 |
-
-这些都是模型现场画的，不是预先做好的图。
-
-## 怎么装
+**命令行**　如果已安装 `dsh` 命令，也可以从本地目录添加插件。
 
 ```sh
-dsh plugin --profile desktop add /path/to/dsh-widget
+git clone https://github.com/wuyuanjiang1/dsh-widget.git
+cd dsh-widget
+dsh plugin --profile desktop add "$PWD"
 ```
 
-或者桌面端：**插件 → Add plugin**，选这个目录。
+使用 Web 端时，把最后一行的 `desktop` 换成 `web`。启用插件后打开新对话，先试一句「画一条能调振幅的正弦曲线」。看到滑块后，把振幅拖到 0，曲线应变成水平线。
 
-要 DSH `^0.2.2-rc.1`，Node ≥ 20。
+**从旧版升级**　用 Git 安装且本地无改动时，在仓库目录运行 `git pull --ff-only`。用 ZIP 安装时，用新版替换原插件目录。重新加载插件并刷新已打开的 DSH 窗口，让旧版脚本退出。v0.6.0 修复了快速调参后切走会话，旧卡片仍可能持续占用 CPU 的问题。
 
-装完不用再配置，新会话里直接说需求就行。
+## 试试这几句话
 
-## 坏了怎么办
+| 想看什么 | 直接发给 DSH |
+| --- | --- |
+| 数学函数 | 画出 y = 1/(x − a)，让我拖动 a。用虚线标出渐近线，两侧曲线分开画。 |
+| 动画 | 并排放两个单摆，分别调节摆长。给它们相同的初始摆角，可以一起暂停、复位。 |
+| 交互工具 | 做一个 32 × 32 的点阵，点一下切换亮灭，显示亮点总数，支持全亮和清空。 |
+| 三维场景 | 画出日地月的公转关系。可以拖动视角、暂停、加速和显示轨道，标明哪些比例经过简化。 |
 
-基本不用你管。
+普通图表在回复完成后自动显示，拖滑块和切换选项在本地计算。HTML 和 3D 需要点击 **运行演示**。你可以先看 **代码**，运行后再放大、重新运行或停止。**切换到代码视图会保留运行状态，点停止才会卸载演示。**
 
-- 围栏写错了（字段名拼错、数值越界）→ 插件会在你看到坏图之前让模型重写一遍，实测有效
-- 某几个图元画不出来 → 丢掉那几个，剩下的照常画，卡片下面会注明丢了什么
-- 程序跑死了 → 300ms 超时，直接报出来
+| TCP 三次握手 | 傅里叶分解 |
+| --- | --- |
+| ![逐步查看客户端和服务端之间的报文](docs/shots/tcp.png) | ![对照时域波形与频谱](docs/shots/fourier.png) |
+| **RC 高通滤波器** | **有丝分裂** |
+| ![调节电路参数，观察截止频率](docs/shots/rc-filter.png) | ![六个阶段的细胞变化](docs/shots/mitosis.png) |
 
-最坏的情况就是显示一行诊断，不会白屏。
+## 写一个控件
 
-## 图会不会跳
+日常使用只要描述想看到的变化。插件附带的 [SKILL.md](SKILL.md) 会指导模型选择 Markdown 代码块。想指定格式或排查问题时，可以直接参考下面的约定。
 
-不会。
+| 代码块标记 | 内容 | 适用场景 |
+| --- | --- | --- |
+| `widget` | 一个 JSON 对象 | 函数、公式、节点图、带参数的示意图 |
+| `widget-html 标题` | 单文件 HTML，可内联 CSS 和 JavaScript | SVG、Canvas 2D、动画、自定义控件 |
+| `widget-3d 标题` | HTML，另有全局 `THREE` 和 `THREE.OrbitControls` | 支持 WebGL2 的三维场景，见[三叶结源码](docs/torus-knot.md) |
 
-坐标系在第一帧就定住，后面你切开关、拖滑块、加标注，都只是内容变，**框不动**。
+### 一条能调振幅的曲线
 
-卡片宽度跟着聊天栏走，高度由内容决定。想让某张图更高或更宽，可以指定：
-
-```json
-{"type":"program","width":600,"height":400,...}
-```
-
-## 公式用 LaTeX 排
-
-公式交给 KaTeX，模型只写 LaTeX 源码：
-
-| | |
-|---|---|
-| ![传递函数](docs/shots/math-transfer.png) | ![矩阵](docs/shots/math-matrix.png) |
-| 传递函数、绝对值、根号 | 旋转矩阵 |
-| ![分段函数](docs/shots/math-piecewise.png) | ![曲线配公式](docs/shots/math-plot.png) |
-| 分段函数 + 积分 | 曲线和公式同步 |
-
-```json
-{"type":"math","latex":"\\left|H(j\\omega)\\right|=\\frac{\\omega RC}{\\sqrt{1+(\\omega RC)^2}}"}
-```
-
-用 **KaTeX 的 MathML 输出**，不是它默认的 HTML+CSS：这样不用带 60 个字体文件，
-颜色直接继承主题，包体积也可控（client bundle 80KB → 349KB）。
-
-## 颜色跟着 DSH 主题走
-
-卡片的文字、边框、底色、强调色全部走 DSH 的 CSS 变量，**切换明暗主题自动跟随**，不用你调：
-
-![浅色与深色](docs/shots/theme-compare.png)
-
-模型写 `"stroke":"primary"` 这种语义色名就行，具体色值由渲染器按当前主题解析。
-
-## 细节
-
-### 支持哪些类型
-
-- `graph` — 电路、拓扑、思维导图、流程图。给节点和连线，布局自动算，不用写坐标
-- `prims` — 示意图、波形、自定义图形。圆/线/路径/文字，自己摆位置
-- `program` — 需要循环生成或按公式算坐标的。写几行 JS 返回图元数组，沙箱里执行
-- `plot` — 数学函数曲线，带滑块
-- `circuit` — 芯片选通，点引脚看输出
-- `card` — 结论、提示卡
-
-### 交互
-
-按钮、滑块、开关、下拉都有。**离散选项用按钮，连续量用滑块。**
-
-```json
-"state": {
-  "controls": [
-    {"kind":"buttons","id":"A","label":"地址","value":0,"columns":4,
-     "options":[{"label":"000","value":0},{"label":"001","value":1}]},
-    {"kind":"slider","id":"f","label":"频率","value":50,"min":1,"max":100}
-  ],
-  "computed": [{"id":"Q","expr":"on == 1 ? D[A] : 0"}]
+````markdown
+```widget
+{
+  "type": "plot",
+  "expr": "a*sin(x)",
+  "params": [{"name":"a","label":"振幅","value":1,"min":0,"max":3}],
+  "xMin": -6.28, "xMax": 6.28,
+  "yMin": -3, "yMax": 3
 }
 ```
+````
 
-交互全在客户端算，不耗模型 token。
+`plot` 适合连续的单条曲线。要画多个分支或标注断点，可以用 `program` 按定义域分别生成图元。其他类型还有 `graph`（节点和连线）、`prims`（自定义矢量图）、`circuit`（数字选通）、`math`（KaTeX 公式）和 `card`（提示卡）。
 
-### 安全
+### 一个能暂停的动画
 
-模型只写 JSON，不写 HTML/CSS/JS。
+````markdown
+```widget-html 呼吸节奏
+<style>
+  main { display:grid; justify-items:center; gap:24px; padding:24px }
+  .dot { width:100px; height:100px; border-radius:50%; background:var(--accent);
+         animation:breathe 4s ease-in-out infinite alternate }
+  @keyframes breathe { from { transform:scale(.4) } to { transform:scale(1) } }
+</style>
+<main>
+  <div class="dot"></div>
+  <button>暂停</button>
+</main>
+<script>
+  const dot = document.querySelector('.dot')
+  const button = document.querySelector('button')
+  button.onclick = () => {
+    const paused = dot.style.animationPlayState === 'paused'
+    dot.style.animationPlayState = paused ? 'running' : 'paused'
+    button.textContent = paused ? '暂停' : '继续'
+  }
+</script>
+```
+````
 
-表达式用自写的求值器，不跑 `eval`。需要算数据时在沙箱里跑（iframe + Worker），没有网络和 DOM。
+预览会随内容调整高度。让控件自然换行，只给绘图区设高度，滚轮就可以继续浏览对话。主题色可用 `--ink`、`--muted`、`--line`、`--surface` 和 `--accent`。
 
-Host 侧的运行时预检用 `node:vm`——它不是安全沙箱，介意可以在插件配置里 `runtimeCheck: false` 关掉。
+## 常见问题
 
-### 已知限制
+**为什么只看到代码？**
 
-- **要不要画由模型判断**。说"画出来 / 示意 / 能调"很稳；问"怎么表示"这种，它倾向直接给文字。想图就直说。
-- **物理正确性由模型负责**。插件保证能画，不保证算得对。工程级模拟需要接专业求解器。
-- **坐标系冻结的代价**：内容如果在第一帧之后大幅外扩，超出部分会被裁。
+先等回复结束。普通 `html` 代码块只显示源码。运行演示需要 DSH 开启「代码工作工具」，并支持 `conversation.chat.markdown.fence` 接口。缺少该接口的旧版只能使用普通 JSON 图表。单个 HTML 或 3D 代码块超过 128,000 字符也会保留源码。
 
-### 开发
+**为什么预览里还有滚动条？**
+
+内联预览最高 1,600 px，超长内容、代码视图和放大模式可以独立滚动。插件会保留生成页面自己的滚动设置。可以追问「让预览跟着聊天滚动，去掉内部限高，长列表分页，说明放到图外」。
+
+**切走会话后还会占用 CPU 吗？**
+
+`program` 卡片在离开视口或页面隐藏时暂停提交新计算，卸载后会丢弃迟到的结果。HTML 和 3D 的动画由演示代码控制，离屏后仍可能运行。用完可以点工具栏里的 **停止**。
+
+**图能显示，计算就一定对吗？**
+
+普通图表会校验结构。在支持纠错的宿主中，插件每回合最多请求模型修正一次。公式、单位、电路连接和近似条件仍需核对。[模型验收题](test/model-cases.md) 给出了断点、点阵计数和三维运动的检查方法。
+
+<details>
+<summary>查看运行限制和安全说明</summary>
+
+- 普通 `widget` 限 8,000 字符，图元最多 400 个。部分图元无效时，渲染器会尽量保留其余内容并给出诊断。
+- `program` 的客户端计算运行在隔离 iframe 的 Worker 里，默认超时 2 秒。宿主默认还会用 `node:vm` 预检，限时 300 毫秒。`node:vm` 不提供安全隔离，可在插件配置中设 `runtimeCheck: false` 关闭这一步。
+- HTML 和 3D 在仅允许脚本的沙箱 iframe 中运行。内容安全策略限制外部脚本、网络连接、子页面和表单提交。演示没有 CPU 硬超时，也无法保证完全断网，请只运行可信代码。
+- 复制 3D 代码时只复制模型写的源码。要在插件外运行，需自行提供 Three.js r187 和 OrbitControls。
+
+</details>
+
+## 开发
+
+仓库已提交 `lib/`，便于从 Git 直接安装。开发建议使用 Node.js 26。
 
 ```sh
-npm run build                          # 构建
-npm test                               # 103 项单测
-npx tsx test/render-check.ts <目录>    # 真浏览器渲染态校验
-npx tsx test/shots.ts                  # 抓 README 截图
+npm ci
+npm run check
 ```
 
-## License
+`npm run check` 先构建宿主和客户端，再运行协议、渲染、交互生命周期及沙箱测试。修改源码后，请一并提交更新的 `lib/`。模型能否独立生成正确控件，按[验收题](test/model-cases.md)在 DSH 新会话里另测。
 
-MIT
+[MIT 许可证](LICENSE) · [Three.js 许可证](lib/three-LICENSE.txt)
