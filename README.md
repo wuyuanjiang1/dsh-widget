@@ -12,7 +12,7 @@
 
 ## 安装
 
-需要 DeepSeek Harness `^0.2.2-rc.1` 和 Node.js 20 或更高版本。HTML 和 3D 演示在 DSH Desktop `0.2.2-rc.5` 的 Chat 视图中测试过。
+需要 DeepSeek Harness `^0.2.2-rc.1 || ^0.3.0-rc.1` 和 Node.js 20 或更高版本。普通图形、HTML 和 3D 演示在 DSH Desktop `0.3.0-rc.1` 的 Chat 视图中测试过；`0.2.2-rc.5` 及之后的 `0.2.x` 版本同样受支持。
 
 **桌面端**　[下载仓库 ZIP](https://github.com/wuyuanjiang1/dsh-widget/archive/refs/heads/main.zip)，解压后打开 DSH 的 **插件 → Add plugin**，选择包含 `package.json` 的目录。仓库已带构建产物，可以直接安装。
 

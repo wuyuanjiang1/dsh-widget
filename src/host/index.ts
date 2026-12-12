@@ -157,18 +157,23 @@ function installFenceRepair(ctx: Context, runtimeCheck: boolean): void {
 
   // 累积本回合的助手正文（围栏只从正文读，思考块里的草稿不算交付）
   on.call(ctx, 'session/event', (session: { id: unknown; header?: { parentSession?: unknown } }, event: { type: string; data?: unknown }) => {
-    const id = String(session.id)
-    if (event.type === 'turn/start') {
-      const state = stateOf(id)
-      state.text = ''
-      state.corrected.clear()
-      state.turn = (event.data as { turn?: number } | undefined)?.turn
-      return
-    }
-    if (event.type === 'assistant/message') {
-      const message = (event.data as { message?: { content?: unknown } } | undefined)?.message
-      const text = textOfContent(message?.content)
-      if (text !== '') stateOf(id).text = text
+    // 观察者抛错会中断 session/event 的发布，这里绝不能向外抛。
+    try {
+      const id = String(session.id)
+      if (event.type === 'turn/start') {
+        const state = stateOf(id)
+        state.text = ''
+        state.corrected.clear()
+        state.turn = (event.data as { turn?: number } | undefined)?.turn
+        return
+      }
+      if (event.type === 'assistant/message') {
+        const message = (event.data as { message?: { content?: unknown } } | undefined)?.message
+        const text = textOfContent(message?.content)
+        if (text !== '') stateOf(id).text = text
+      }
+    } catch (error) {
+      ctx.logger?.warn?.(`dsh-widget: session event observation failed (${error instanceof Error ? error.message : String(error)})`)
     }
   })
 
@@ -177,42 +182,43 @@ function installFenceRepair(ctx: Context, runtimeCheck: boolean): void {
     turn?: number
     signal?: { aborted?: boolean }
   }) => {
-    const { agent } = payload
-    if (agent?.session === undefined) return
-    if (payload.signal?.aborted === true) return
-    // 子代理的围栏属于父回复，不在这里修
-    if (agent.session.header?.parentSession !== undefined) return
-    const state = stateOf(String(agent.session.id))
-    if (state.text === '') return
-    if (state.correctionsTurn === payload.turn && state.correctionsThisTurn >= MAX_CORRECTIONS_PER_TURN) return
-
-    let runtimeChecks = 0
-    const failures = planRepair(state.text, state.corrected, runtimeCheck
-      ? (src, names, values) => {
-        if (runtimeChecks >= 3) return { ok: true, count: 0, dropped: 0 }   // 每回合最多预检 3 个，控制开销
-        runtimeChecks++
-        return checkProgramRuntime(src, names, values)
-      }
-      : undefined)
-    if (failures.length === 0) return
-    if (typeof agent.steer !== 'function') return
-
-    // 先记账再发送：重入的边界不会重复投递
-    for (const failure of failures) state.corrected.add(failure.fingerprint)
-    state.correctionsTurn = payload.turn
-    state.correctionsThisTurn = state.correctionsThisTurn + 1
-
-    const version = agent.session.header?.version ?? 4
-    const source = version >= 4
-      ? { kind: `plugin:${REPAIR_PLUGIN}`, form: 'notice', summary: 'widget fence repair requested' }
-      : { kind: 'plugin', plugin: REPAIR_PLUGIN, form: 'notice', summary: 'widget fence repair requested' }
-    const message = Object.freeze({
-      id: randomUUID(),
-      role: 'user',
-      content: Object.freeze([{ type: 'text', text: buildCorrection(failures) }]),
-      source,
-    })
+    // turn-stopping 是 serial 分发：监听器抛错会终止整轮，所以自修复失败只记日志。
     try {
+      const { agent } = payload
+      if (agent?.session === undefined) return
+      if (payload.signal?.aborted === true) return
+      // 子代理的围栏属于父回复，不在这里修
+      if (agent.session.header?.parentSession !== undefined) return
+      const state = stateOf(String(agent.session.id))
+      if (state.text === '') return
+      if (state.correctionsTurn === payload.turn && state.correctionsThisTurn >= MAX_CORRECTIONS_PER_TURN) return
+
+      let runtimeChecks = 0
+      const failures = planRepair(state.text, state.corrected, runtimeCheck
+        ? (src, names, values) => {
+          if (runtimeChecks >= 3) return { ok: true, count: 0, dropped: 0 }   // 每回合最多预检 3 个，控制开销
+          runtimeChecks++
+          return checkProgramRuntime(src, names, values)
+        }
+        : undefined)
+      if (failures.length === 0) return
+      if (typeof agent.steer !== 'function') return
+
+      // 先记账再发送：重入的边界不会重复投递
+      for (const failure of failures) state.corrected.add(failure.fingerprint)
+      state.correctionsTurn = payload.turn
+      state.correctionsThisTurn = state.correctionsThisTurn + 1
+
+      const version = agent.session.header?.version ?? 4
+      const source = version >= 4
+        ? { kind: `plugin:${REPAIR_PLUGIN}`, form: 'notice', summary: 'widget fence repair requested' }
+        : { kind: 'plugin', plugin: REPAIR_PLUGIN, form: 'notice', summary: 'widget fence repair requested' }
+      const message = Object.freeze({
+        id: randomUUID(),
+        role: 'user',
+        content: Object.freeze([{ type: 'text', text: buildCorrection(failures) }]),
+        source,
+      })
       agent.steer(message)
     } catch (error) {
       ctx.logger?.warn?.(`dsh-widget: fence repair steering failed (${error instanceof Error ? error.message : String(error)})`)
