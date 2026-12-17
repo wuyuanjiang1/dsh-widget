@@ -18,6 +18,7 @@ import { validateGraph } from '../shared/graph.ts'
 import { validatePrims } from '../shared/prims.ts'
 import { validateProgram } from '../shared/program.ts'
 import { parseFirstJson } from '../shared/loose-json.ts'
+import { parseScene } from '../shared/scene.ts'
 import type { RuntimeResult } from './runtime-check.ts'
 
 /** 运行时预检回调（由 Host 注入；测试里可传假的）。 */
@@ -42,19 +43,24 @@ const TYPES = new Set(['math', 'circuit', 'plot', 'card', 'graph', 'prims', 'pro
 export type FenceFailure = { index: number; fingerprint: string; type: string; detail: string; excerpt: string }
 
 /** 抽出正文里所有 ```widget 围栏（容忍 ```widget 后带空格/大小写）。 */
-export function extractWidgetFences(text: string): string[] {
+function widgetFences(text: string) {
   const lines = text.split('\n')
-  const bodies: string[] = []
+  const bodies: {body:string; three:boolean}[] = []
   for (let i = 0; i < lines.length; i++) {
     // DSH 按首个词匹配语言。模型偶尔会像 HTML 演示一样在 widget 后追加标题。
-    if (!/^\s*```+\s*widget(?:\s+[^`]*)?$/i.test(lines[i]!)) continue
+    const match = /^\s*```+\s*widget(-3d)?(?:\s+[^`]*)?$/i.exec(lines[i]!)
+    if (!match) continue
     const body: string[] = []
     let j = i + 1
     while (j < lines.length && !/^\s*```+\s*$/.test(lines[j]!)) { body.push(lines[j]!); j++ }
-    bodies.push(body.join('\n'))
+    bodies.push({body:body.join('\n'), three:!!match[1]})
     i = j
   }
   return bodies
+}
+
+export function extractWidgetFences(text: string): string[] {
+  return widgetFences(text).filter(f=>!f.three).map(f=>f.body)
 }
 
 function fingerprint(body: string): string {
@@ -84,9 +90,14 @@ export function validateFenceBody(body: string): { ok: true; type: string } | { 
 /** 找出需要修正的围栏；已修正过的指纹跳过。 */
 export function planRepair(text: string, corrected: ReadonlySet<string>, runtime?: RuntimeCheck): FenceFailure[] {
   const failures: FenceFailure[] = []
-  extractWidgetFences(text).forEach((body, i) => {
-    const fp = fingerprint(body)
+  widgetFences(text).forEach(({body,three}, i) => {
+    const fp = fingerprint(three ? 'widget-3d\n'+body : body)
     if (corrected.has(fp)) return
+    if (three) {
+      const scene = parseScene(body)
+      if (scene && !scene.ok) failures.push({ index:i+1, fingerprint:fp, type:'widget-3d', detail:scene.error, excerpt:body.trim().slice(0,160) })
+      return
+    }
     const result = validateFenceBody(body)
     if (!result.ok) {
       failures.push({ index: i + 1, fingerprint: fp, type: result.type, detail: result.detail, excerpt: body.trim().slice(0, 160).replace(/\s+/g, ' ') })
@@ -117,13 +128,11 @@ export function buildCorrection(failures: readonly FenceFailure[]): string {
   return [
     `[widget-repair ${failures.map((f) => '#' + f.fingerprint).join(' ')}]`,
     '',
-    '上面这条回复里的 ```widget 围栏没能通过校验，用户看到的是错误提示而不是图。',
-    '请**只重发修正后的围栏**：不要重复已经正常的正文，也不要改其他已经能渲染的卡片。',
+    '以下演示未通过校验。请**只重发修正后的围栏**，保留原围栏语言，跳过已通过的卡片和正文。',
     '',
     list,
     '',
-    '常见原因：字段名拼错（应为 type/title/latex/src/state/params/nodes/edges/layout/items…）、',
-    'type 不在 math/circuit/plot/card/graph/prims/program 之内、数值越界、',
-    'program 的 src 没有 return 数组、prims 里出现未定义字段。',
+    ...failures.some(f=>f.type==='widget-3d') ? ['widget-3d 用 {"preset":"solar"}、{"preset":"knot"} 或包含 objects 的 JSON。links 从 0 编号。'] : [],
+    '普通 widget 的 type 使用 math/circuit/plot/card/graph/prims/program。program.src 返回图元数组。',
   ].join('\n')
 }

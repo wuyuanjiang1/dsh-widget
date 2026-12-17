@@ -14,12 +14,17 @@ const three = await bundle({
   format: 'iife', globalName: 'THREE', platform: 'browser', target: 'es2022',
   bundle: true, minify: true, write: false, legalComments: 'inline',
 })
+const scene = await bundle({
+  entryPoints: ['src/client/scene-runtime.js'], bundle: true, format: 'iife',
+  platform: 'browser', target: 'es2022', minify: true, write: false,
+})
 
 await rm('lib', { recursive: true, force: true })
 await mkdir('lib', { recursive: true })
 
 const define = {
   __WIDGET_THREE__: JSON.stringify(three.outputFiles[0].text),
+  __WIDGET_SCENE__: JSON.stringify(scene.outputFiles[0].text),
   'process.env.NODE_ENV': JSON.stringify('production'),
   'import.meta.env.MODE': JSON.stringify('production'),
   'import.meta.env': JSON.stringify({ MODE: 'production' }),

@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { playback } from './demo-playback.ts'
+import { parseScene } from '../shared/scene.ts'
 
 declare const __WIDGET_THREE__: string
+declare const __WIDGET_SCENE__: string
 
 export type Fence = {
   code: string
@@ -73,7 +75,19 @@ const bootstrap = `
 `
 
 export function demoDocument(code: string, three: boolean) {
-  const library = three ? '<script>' + __WIDGET_THREE__.replace(/<\/script/gi, '<\\/script') + '</script>' : ''
+  const scene = three ? parseScene(code) : null
+  const script = (src:string) => '<script>' + src.replace(/<\/script/gi, '<\\/script') + '</script>'
+  // JSON is data, including labels and diagnostics containing HTML delimiters.
+  const data = (v:unknown) => JSON.stringify(v).replace(/</g,'\\u003c')
+  let library = ''
+  if (scene && !scene.ok) {
+    code = '<body><div role="alert" style="padding:16px"></div>' +
+      script('document.querySelector("[role=alert]").textContent='+data('三维场景格式错误 · '+scene.error))
+  } else if (three) {
+    library = script(__WIDGET_THREE__)
+    if (scene || code.includes('DSH3D')) library += script(__WIDGET_SCENE__)
+    if (scene) code = '<body>' + script('DSH3D.render('+data(scene.scene)+')')
+  }
   return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${policy}">
 <meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1">

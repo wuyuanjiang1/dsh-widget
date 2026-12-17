@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { parseSkillFile } from '../src/host/index.ts'
 import { validateFenceBody } from '../src/host/repair.ts'
 import { validateState, evalState } from '../src/shared/state.ts'
+import { checkProgramRuntime } from '../src/host/runtime-check.ts'
 
 let pass = 0, fail = 0
 const t = (name: string, ok: boolean, detail = ''): void => {
@@ -21,6 +22,15 @@ for (const [, body] of examples) {
   const result = validateFenceBody(body!)
   t(`Skill 示例 ${example.type} 通过协议校验`, result.ok, result.ok ? '' : result.detail)
   types.add(example.type)
+  if (example.type === 'program') {
+    const params = [...(example.params ?? []), ...(example.state?.controls ?? [])]
+    const names = params.map(p=>p.name ?? p.id)
+    for (const side of ['min','max']) {
+      const values = Object.fromEntries(params.map((p,i) => [names[i],p[side] ?? p.options?.at(side==='min'?0:-1)?.value ?? p.value]))
+      const run = checkProgramRuntime(example.src,names,values)
+      t('program 示例在控件边界可绘制 '+side,run.ok && run.count>0 && !run.dropped,run.ok?'':run.detail)
+    }
+  }
   if (example.state) {
     const st = validateState(example.state)
     t(`${example.type} 示例的控件可初始化`, st.ok, st.ok ? '' : st.error)
