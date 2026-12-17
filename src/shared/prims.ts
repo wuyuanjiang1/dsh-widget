@@ -20,9 +20,9 @@ export type ColorSpec = string // 校验时归一化为 #hex 或 var(--dsw-alias
 export type Prim =
   | { p: 'circle'; cx: number; cy: number; r: number; stroke?: ColorSpec; fill?: ColorSpec; sw?: number; dash?: string | boolean; opacity?: number; bind?: string; on?: ColorSpec; off?: ColorSpec; label?: string }
   | { p: 'rect'; x: number; y: number; w: number; h: number; rx?: number; stroke?: ColorSpec; fill?: ColorSpec; sw?: number; dash?: string | boolean; opacity?: number; bind?: string; on?: ColorSpec; off?: ColorSpec }
-  | { p: 'line'; x1: number; y1: number; x2: number; y2: number; stroke?: ColorSpec; sw?: number; dash?: string | boolean; arrow?: 'end' | 'start' | 'both'; opacity?: number; bind?: string; on?: ColorSpec; off?: ColorSpec }
+  | { p: 'line'; x1: number; y1: number; x2: number; y2: number; fill?: 'none'; stroke?: ColorSpec; sw?: number; dash?: string | boolean; arrow?: 'end' | 'start' | 'both'; opacity?: number; bind?: string; on?: ColorSpec; off?: ColorSpec }
   | { p: 'path'; d: string; stroke?: ColorSpec; fill?: ColorSpec; sw?: number; dash?: string | boolean; arrow?: 'end' | 'start' | 'both'; opacity?: number; bind?: string; on?: ColorSpec; off?: ColorSpec }
-  | { p: 'polygon'; pts: number[]; stroke?: ColorSpec; fill?: ColorSpec; sw?: number; bind?: string; on?: ColorSpec; off?: ColorSpec }
+  | { p: 'polygon'; pts: number[]; dash?: string | boolean; opacity?: number; stroke?: ColorSpec; fill?: ColorSpec; sw?: number; bind?: string; on?: ColorSpec; off?: ColorSpec }
   | { p: 'text'; x: number; y: number; t: string; size?: number; fill?: ColorSpec; anchor?: 'start' | 'middle' | 'end'; weight?: 'normal' | 'bold' | number; mono?: boolean; italic?: boolean; opacity?: number; len?: number; bind?: string; on?: ColorSpec; off?: ColorSpec }
   | { p: 'tex'; x: number; y: number; tex: string; size?: number; fill?: ColorSpec; anchor?: 'start' | 'middle' | 'end'; opacity?: number }
   | { p: 'g'; items: Prim[]; translate?: [number, number]; opacity?: number; bind?: string }

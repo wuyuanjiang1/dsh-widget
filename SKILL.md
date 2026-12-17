@@ -1,6 +1,6 @@
 ---
 name: widget
-description: 在聊天里生成可交互图形、函数图、原理图、动画、HTML 或三维演示。根据交互需求选 widget、widget-html 或 widget-3d。含交付约束、协议示例与自检规则。
+description: 在聊天里生成思维导图、可交互图形、函数图、原理图、动画、HTML 或三维演示。根据交互需求选 widget、widget-html 或 widget-3d。含交付约束、协议示例与自检规则。
 ---
 
 # widget 对话内交互图形
@@ -18,6 +18,8 @@ description: 在聊天里生成可交互图形、函数图、原理图、动画�
 - 默认让滚轮和触控滑动继续浏览对话。仅在必要的绘图区处理拖动，避免全页拦截 wheel、touchmove。三维 OrbitControls 默认设 `controls.enableZoom=false`，需要缩放时提供按钮或让用户显式开启滚轮缩放。
 
 ## 生成前选型，输出前逐项自检
+
+思维导图、脑图、知识树默认用普通 `widget` 的 `graph`，指定 `layout.kind` 为 `mindmap`。渲染器自动安排分支、折叠与逐支讲解。即使要求能展开或逐步演示，也优先用这个格式。
 
 1. 连续单曲线用 `plot`。表达式不超过 120 字符，最多 4 个参数，用字母命名，避开 x、e、pi。显式写乘号。负二次项写 `-(x^2)`，连乘方写清括号。用顶点及一个非零横坐标核对方向，坐标范围覆盖滑块两端。
 2. 分段、极点、辅助线或多条曲线用 `program` 或 `widget-html`。按定义域拆成独立路径，跨断点即重新起笔，即使采样没碰到极点。不可在无定义点画实心点。检查两端和零点，曲率大处加密取样。
@@ -41,9 +43,9 @@ btn.onclick=()=>{const paused=orb.style.animationPlayState==='paused';orb.style.
 </script>
 ```
 
-- 每个围栏是一份完整可运行的 HTML 片段，标题写在语言后。不要转义成 JSON，不要 Markdown 嵌套。先给图，再用一两句话说明怎么操作。
+- 每个围栏是一份完整可运行的 HTML 片段，标题写在语言后。不要转义成 JSON，不要 Markdown 嵌套。启用代码工作工具后，完整演示进入视口即自动预览。直接展示初始画面，不加启动页或运行按钮，不提示用户先点运行。保留演示本身需要的暂停、继续和复位等操作。
 - 使用内联 CSS 和原生脚本，可用 Canvas 2D、SVG、WebGL2。仅 `widget-3d` 已预装全局 THREE（r187）及 `new THREE.OrbitControls(camera,renderer.domElement)`。禁用 CDN、import、fetch、外部素材、文件、父页面通信和存储。不要自行创建工具栏。
-- 用 ResizeObserver 观察绘图区尺寸，放大和缩小时更新画布及相机。像素比上限 2，按时间增量动画，提供暂停、复位或拖动，离屏暂停。WebGL2 不可用时给出清楚提示或 Canvas 2D 替代。
+- 用 ResizeObserver 观察绘图区尺寸，放大和缩小时更新画布及相机。像素比上限 2。连续动画使用单个 requestAnimationFrame 循环，根据回调时间戳或 performance.now() 计算增量，提供暂停、复位或拖动。宿主会在预览离屏时暂停帧和定时器，恢复后沿用原进度。不要用 Date.now() 推算动画进度或在恢复时重复启动循环。WebGL2 不可用时给出清楚提示或 Canvas 2D 替代。
 - 统一视觉规则：使用宿主提供的 var(--ink)、var(--muted)、var(--surface)、var(--line)、var(--accent)，背景透明。内容留白 16–20px，正文 14px，标签 12–13px，主图占主要面积，按钮用内置样式。不要重复标题、装饰图标、嵌套大卡片、彩色渐变或夸张阴影。用户要求的场景和物体可自由着色。
 - 下面的 JSON 语法、图元上限、禁止操作 DOM 等约束仅针对普通 widget。HTML 和 3D 在独立 iframe 内运行。
 
@@ -55,7 +57,8 @@ btn.onclick=()=>{const paused=orb.style.animationPlayState==='paused';orb.style.
 
 | 要画的东西 | 用哪个 | 为什么 |
 |---|---|---|
-| 有"节点 + 连接"的概念（门电路、拓扑、思维导图、流程图） | `graph` | 布局由渲染器算，不用写坐标 |
+| 思维导图、知识树 | `graph` + `mindmap` | 一级分支按讲解顺序排列，子主题可折叠 |
+| 有"节点 + 连接"的概念（门电路、拓扑、流程图） | `graph` | 布局由渲染器算，不用写坐标 |
 | 纯示意图 / 波形 / 坐标图 / 自定义排版 | `prims` | 自己定坐标，最自由 |
 | 元素多、要循环生成、要按公式算坐标 | `program` | 写几行 JS 生成 prims，沙箱只算数据 |
 | 连续单函数曲线 + 滑块 | `plot` | 自带坐标轴与参数滑块 |
@@ -98,6 +101,24 @@ btn.onclick=()=>{const paused=orb.style.animationPlayState==='paused';orb.style.
 
 ## 三、协议速查
 
+### 思维导图
+
+```json
+{"type":"graph","layout":{"kind":"mindmap"},
+ "nodes":[{"id":"root","label":"摄影入门"},
+          {"id":"a","label":"曝光"},{"id":"b","label":"构图"},{"id":"c","label":"光线"},
+          {"id":"a1","label":"光圈","sub":"调节进光量与景深"},{"id":"a2","label":"快门速度"},
+          {"id":"b1","label":"三分法"},{"id":"b2","label":"引导线"},
+          {"id":"c1","label":"顺光"},{"id":"c2","label":"逆光"}],
+ "edges":[{"from":"root","to":"a"},{"from":"root","to":"b"},{"from":"root","to":"c"},
+          {"from":"a","to":"a1"},{"from":"a","to":"a2"},{"from":"b","to":"b1"},
+          {"from":"b","to":"b2"},{"from":"c","to":"c1"},{"from":"c","to":"c2"}]}
+```
+
+- 中心主题只写一次，通常分为 3–6 个一级分支，每支 2–4 个要点。按讲解顺序写父子边。每层用短语，必要时用 `sub` 补一句解释，避免重复标题。不要手写坐标、颜色、按钮或箭头。
+- 节点 id 用字母开头的短英文标识，最多 16 个字符。检查只有一个根，其他节点恰有一条入边，都能从根抵达。N 个节点对应 N−1 条边，最多 40 个节点。多父关系或带边标签的关系图选 `layered`。
+- 只在有子主题时提示点击分支展开或收起。至少两个一级分支时可提示「点逐支讲解，使用左右键切换」。不声称支持编辑或拖动节点。
+
 ### graph
 ```json
 {"type":"graph","title":"半加器","layout":{"kind":"layered","dir":"LR"},
@@ -109,7 +130,7 @@ btn.onclick=()=>{const paused=orb.style.animationPlayState==='paused';orb.style.
           {"from":"sum","to":"S"},{"from":"carry","to":"C"}]}
 ```
 - 最多 40 个节点和 80 条边。与门、或门、异或门需要 2–8 个输入，非门只接 1 个。
-- `layout.kind`：`layered`（拓扑分列）| `tree`（根在左）| `radial` | `manual`（节点自带 x/y）
+- `layout.kind`：`mindmap`（思维导图）| `layered`（拓扑分列）| `tree`（根在左）| `radial` | `manual`（节点自带 x/y）
 - `nodes[].shape`：`rect|round|pill|circle|diamond|text|icon`；或 `{"custom":"M0,0 H40 L20,30 Z","w":40,"h":30}`
 - 门符号：`"gate":"and|or|nand|nor|xor|xnor|not|buf|mux"`（画 IEEE 符号，入边数要合法；自动门级仿真，点输入节点翻电平）
 - `edges[]`：`from/to/slot?/label?/dashed?/arrow?`

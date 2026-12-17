@@ -4,6 +4,7 @@
  * 模型写结构（谁连谁），不写坐标。布局算法在此：
  *   layered: 按拓扑层级分列（门电路、流程图、管道）
  *   tree:    根在左/上，子节点向右/下展开（思维导图、组织架构）
+ *   mindmap: 客户端按容器宽度排版，纯图元输出回退到 tree
  *   radial:  根在中心，子节点环形展开（思维导图放射状）
  *   manual:  节点自带 x/y（示意图、波面图）
  *
@@ -22,7 +23,7 @@ export type ShapeSpec =
 
 export type GraphNode = { id: string; label?: string; shape?: ShapeSpec; x?: number; y?: number; w?: number; h?: number; color?: string; fill?: string; gate?: string; sub?: string }
 export type GraphEdge = { from: string; to: string; slot?: number; label?: string; dashed?: boolean; arrow?: 'end' | 'start' | 'both' | 'none'; color?: string }
-export type GraphLayout = { kind: 'layered' | 'tree' | 'radial' | 'manual'; dir?: 'LR' | 'TB' | 'RL' | 'BT'; gapX?: number; gapY?: number; radius?: number }
+export type GraphLayout = { kind: 'layered' | 'tree' | 'mindmap' | 'radial' | 'manual'; dir?: 'LR' | 'TB' | 'RL' | 'BT'; gapX?: number; gapY?: number; radius?: number }
 
 export type GraphSpec = {
   type: 'graph'
@@ -39,6 +40,7 @@ export type GraphResult = { ok: true; spec: GraphSpec } | { ok: false; error: st
 
 const ID = /^[A-Za-z][A-Za-z0-9_]{0,15}$/
 const SHAPES = new Set(['rect', 'round', 'pill', 'circle', 'diamond', 'text', 'icon', 'gate-and', 'gate-or', 'gate-nand', 'gate-nor', 'gate-xor', 'gate-xnor', 'gate-not', 'gate-buf', 'gate-mux'])
+const isShape = (s: string): s is Extract<ShapeSpec, string> => SHAPES.has(s)
 const GATES = new Set(['and', 'or', 'nand', 'nor', 'xor', 'xnor', 'not', 'buf', 'mux'])
 
 export const GRAPH_LIMITS = { nodes: 40, edges: 80, label: 64, sub: 48 } as const
@@ -55,7 +57,7 @@ export function validateGraph(raw: unknown): GraphResult {
   if (typeof o.layout !== 'object' || o.layout === null) return fail('layout 必须是对象')
   const L = o.layout as Record<string, unknown>
   for (const k of Object.keys(L)) if (!['kind', 'dir', 'gapX', 'gapY', 'radius'].includes(k)) return fail(`layout: 未知字段 "${k}"`)
-  if (L.kind !== 'layered' && L.kind !== 'tree' && L.kind !== 'radial' && L.kind !== 'manual') return fail('layout.kind 必须是 layered/tree/radial/manual')
+  if (L.kind !== 'layered' && L.kind !== 'tree' && L.kind !== 'mindmap' && L.kind !== 'radial' && L.kind !== 'manual') return fail('layout.kind 必须是 layered/tree/mindmap/radial/manual')
   const layout: GraphLayout = { kind: L.kind }
   if (L.dir !== undefined) { if (L.dir === 'LR' || L.dir === 'TB' || L.dir === 'RL' || L.dir === 'BT') layout.dir = L.dir; else return fail('layout.dir 非法') }
   for (const k of ['gapX', 'gapY', 'radius'] as const) { const v = L[k]; if (v !== undefined) { if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 400) return fail(`layout.${k} 非法`); layout[k] = v } }
@@ -71,7 +73,7 @@ export function validateGraph(raw: unknown): GraphResult {
     const sub = r.sub === undefined ? undefined : (typeof r.sub === 'string' && r.sub.length <= GRAPH_LIMITS.sub ? r.sub : null); if (sub === null) return fail(`nodes[${i}].sub 过长`)
     let shape: ShapeSpec | undefined
     if (r.shape !== undefined) {
-      if (typeof r.shape === 'string') { if (!SHAPES.has(r.shape)) return fail(`nodes[${i}].shape 未知 "${r.shape}"`); shape = r.shape }
+      if (typeof r.shape === 'string') { if (!isShape(r.shape)) return fail(`nodes[${i}].shape 未知 "${r.shape}"`); shape = r.shape }
       else if (typeof r.shape === 'object' && r.shape !== null) {
         const c = r.shape as Record<string, unknown>
         for (const k of Object.keys(c)) if (!['custom', 'w', 'h', 'anchor'].includes(k)) return fail(`nodes[${i}].shape: 未知字段 "${k}"`)
@@ -108,6 +110,10 @@ export function validateGraph(raw: unknown): GraphResult {
     if (r.color !== undefined && !colorOk(r.color)) return fail(`edges[${i}].color 非法`)
     edges.push({ from: r.from, to: r.to, slot: r.slot as number | undefined, label: r.label as string | undefined, dashed: r.dashed as boolean | undefined, arrow: arrow as GraphEdge['arrow'], color: r.color as string | undefined })
   }
+  if (layout.kind === 'mindmap') {
+    if (nodes.some(n => n.gate) || o.state !== undefined || edges.some(e => e.label)) return fail('思维导图只表示父子关系，请把说明放进节点 sub，门或状态图请用 layered')
+    if (!mindTree(nodes, edges)) return fail('思维导图需要一个根节点，其他节点各有一个父节点，所有分支从根向外连接且不能成环')
+  }
   // 门语义：有 gate 的节点，其入边数必须符合 arity
   const fanIn: Record<string, number> = {}
   for (const e of edges) fanIn[e.to] = (fanIn[e.to] ?? 0) + 1
@@ -129,6 +135,23 @@ export function validateGraph(raw: unknown): GraphResult {
   const action = o.action === undefined ? undefined : (typeof o.action === 'string' && ID.test(o.action) ? o.action : null); if (action === null) return fail('action 非法')
   const title = o.title === undefined ? undefined : (typeof o.title === 'string' && o.title.length <= 40 ? o.title : null); if (title === null) return fail('title 过长')
   return { ok: true, spec: { type: 'graph', title, nodes, edges, layout, state: o.state, note, action } }
+}
+
+export type Topic = GraphNode & { children: Topic[] }
+
+/** 先验证每个节点至多一次被指向，再从唯一的根检查连通性。分支顺序遵循 edges。 */
+export function mindTree(nodes: GraphNode[], edges: GraphEdge[]): Topic | null {
+  const topics = new Map<string, Topic>(nodes.map(n => [n.id, { ...n, children: [] }]))
+  const roots = new Set(topics.keys())
+  for (const edge of edges) {
+    const parent = topics.get(edge.from)
+    if (!parent || !roots.delete(edge.to)) return null
+    parent.children.push(topics.get(edge.to)!)
+  }
+  if (roots.size !== 1) return null
+  const root = topics.get([...roots][0]!)!
+  const count = (n: Topic): number => 1 + n.children.reduce((sum, child) => sum + count(child), 0)
+  return count(root) === nodes.length ? root : null
 }
 
 /* ---------------- 布局 ---------------- */
@@ -222,9 +245,9 @@ export function layoutGraph(spec: GraphSpec): { placed: Placed[]; width: number;
       for (const p of cols[k]!) { p.x = cx; p.y = cy; cy += p.h + gapY }
       cx += colW[k]! + gapX
     }
-  } else if (spec.layout.kind === 'tree') {
+  } else if (spec.layout.kind === 'tree' || spec.layout.kind === 'mindmap') {
     // 以无入边节点为根（多个根时依次排）
-    const children: Record<string, string[]> = {}
+    const children: Record<string, string[]> = Object.create(null)
     const hasParent = new Set<string>()
     for (const e of spec.edges) { (children[e.from] ??= []).push(e.to); hasParent.add(e.to) }
     const roots = spec.nodes.filter((n) => !hasParent.has(n.id)).map((n) => n.id)
@@ -239,7 +262,7 @@ export function layoutGraph(spec: GraphSpec): { placed: Placed[]; width: number;
     for (const r of roots) { const h = subH(r); place(r, 0, cy, 0); cy += h + gapY }
   } else {
     // radial
-    const children: Record<string, string[]> = {}
+    const children: Record<string, string[]> = Object.create(null)
     const hasParent = new Set<string>()
     for (const e of spec.edges) { (children[e.from] ??= []).push(e.to); hasParent.add(e.to) }
     const root = spec.nodes.find((n) => !hasParent.has(n.id))?.id ?? spec.nodes[0]!.id

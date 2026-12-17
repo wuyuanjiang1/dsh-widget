@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { playback } from './demo-playback.ts'
 
 declare const __WIDGET_THREE__: string
 
@@ -16,7 +17,7 @@ const policy = [
   "worker-src 'none'", "frame-src 'none'", "object-src 'none'", "form-action 'none'", "base-uri 'none'",
 ].join('; ')
 
-// The frame owns its error message. There is deliberately no postMessage command channel.
+// The frame reports its height and displays its own errors.
 const bootstrap = `
 (() => {
   // Only send a size. A height-only viewport change is the host applying our last report.
@@ -84,11 +85,11 @@ button,select,input { font:inherit; accent-color:var(--ink) }
 button,select { background:transparent; color:inherit; border:1px solid var(--line); border-radius:20px; padding:6px 14px; cursor:pointer }
 button:hover { background:var(--surface) }
 canvas,svg { display:block; max-width:100% }
-</style><script>${bootstrap}</script>${library}</head>${code}`
+</style><script>${playback}</script><script>${bootstrap}</script>${library}</head>${code}`
 }
 
 const icons = {
-  play: 'M6 4L19 12 6 20Z', stop: 'M5 5H19V19H5Z',
+  stop: 'M5 5H19V19H5Z',
   restart: 'M4 10A8 8 0 1 1 5 17M4 4V10H10',
   copy: 'M9 9H20V20H9ZM15 6V4H4V15H6', done: 'M4 12L10 18L20 6',
   full: 'M4 10V4H10M14 4H20V10M20 14V20H14M10 20H4V14',
@@ -113,24 +114,61 @@ const styles = `
 .wtd button:hover { color:var(--ink); background:var(--wash) }
 .wtd .wtd-group button { padding:3px 11px }
 .wtd button[aria-pressed=true] { color:var(--ink); background:var(--paper); box-shadow:0 1px 3px #0002 }
-.wtd button.wtd-run { background:var(--ink); color:var(--paper); border-radius:24px; padding:8px 17px; font-size:14px; font-weight:500 }
-.wtd .wtd-start { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; padding:42px 18px; color:var(--dim); text-align:center }
-.wtd .wtd-start small { font-size:12px }
-.wtd pre.wtd-code,.wtd iframe { display:block; width:100%; height:var(--demo-h,clamp(340px,68cqw,520px)); margin:0; border:0; box-sizing:border-box }
+.wtd .wtd-status { padding:28px 18px; color:var(--dim); text-align:center }
+.wtd pre.wtd-code,.wtd iframe,.wtd .wtd-pending { display:block; width:100%; height:var(--demo-h,clamp(340px,68cqw,520px)); margin:0; border:0; box-sizing:border-box }
 .wtd pre.wtd-code { max-height:72dvh; background:var(--wash); padding:16px; overflow:auto; font:12px/1.65 ui-monospace,monospace; white-space:pre; color:var(--ink) }
 .wtd:popover-open iframe,.wtd:popover-open pre.wtd-code { height:calc(90dvh - 64px); max-height:none }
-.wtd [hidden] { display:none!important }
+/* display:none would discard the child document's CSS animation timelines. */
+.wtd:not(:popover-open) { position:relative }
+.wtd .wtd-preview[aria-hidden=true] { position:absolute; inset:0; visibility:hidden; pointer-events:none }
 @container (max-width:400px) { .wtd .wtd-bar {gap:2px;padding:8px} .wtd .wtd-name span {display:none} .wtd .wtd-name {min-width:18px} .wtd .wtd-group button {padding:3px 7px} }
 `
 
 function Demo({code, three, enabled, title}: {code:string; three:boolean; enabled:boolean; title:string}) {
   const shell = useRef<HTMLDivElement>(null)
+  const preview = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
+  const visible = useRef(false)
   const [source, setSource] = useState(false)
-  const [run, setRun] = useState(0)
+  // null waits for first visibility. Zero is an explicit stop, never an auto-start.
+  const [run, setRun] = useState<number | null>(null)
   const [expanded, setExpanded] = useState(false)
   const [copied, setCopied] = useState('')
-  const doc = useMemo(() => run ? demoDocument(code, three) : '', [code, three, run])
+  const running = enabled && run !== null && run > 0
+  const stopped = run === 0
+  const doc = useMemo(() => running ? demoDocument(code, three) : '', [code, three, running])
+  function syncPlayback() {
+    // A sandboxed srcdoc has an opaque origin. Only send a visibility bit to this frame.
+    frame.current?.contentWindow?.postMessage({type:'widget:visibility', visible:visible.current}, '*')
+  }
+  useEffect(() => {
+    if (!enabled || stopped) return
+    const el = preview.current!
+    let disposed = false
+    let inView = typeof IntersectionObserver === 'undefined'
+    const update = () => {
+      if (disposed) return
+      const active = inView && !source && !document.hidden && el.isConnected
+      if (visible.current === active) return
+      visible.current = active
+      if (active && !frame.current) setRun(prev => prev ?? 1)
+      syncPlayback()
+    }
+    const observer = inView || source ? null : new IntersectionObserver(entries => {
+      const last = entries[entries.length - 1]!
+      // Edge contact alone can count as intersecting with zero visible pixels.
+      inView = last.isIntersecting && last.intersectionRatio > 0
+      update()
+    }, { threshold: [0, 0.000001] })
+    observer?.observe(el)
+    document.addEventListener('visibilitychange', update)
+    update()
+    return () => {
+      disposed = true
+      observer?.disconnect()
+      document.removeEventListener('visibilitychange', update)
+    }
+  }, [enabled, source, stopped])
   useEffect(() => {
     const el = shell.current!
     // React does not subscribe to toggle on an ordinary div with a dynamic popover.
@@ -174,20 +212,19 @@ function Demo({code, three, enabled, title}: {code:string; three:boolean; enable
         <button type="button" aria-pressed={!source} onClick={()=>setSource(false)}>预览</button>
         <button type="button" aria-pressed={source} onClick={()=>setSource(true)}>代码</button>
       </div>
-      {run>0 && <><button type="button" title="重新运行" aria-label="重新运行" onClick={()=>{setRun(run+1);setSource(false)}}><Icon name="restart"/></button>
-      <button type="button" title="停止" aria-label="停止" onClick={()=>setRun(0)}><Icon name="stop"/></button></>}
+      {enabled && run !== null && <button type="button" title="重新运行" aria-label="重新运行" onClick={()=>{setRun(run+1);setSource(false)}}><Icon name="restart"/></button>}
+      {running && <button type="button" title="停止" aria-label="停止" onClick={()=>setRun(0)}><Icon name="stop"/></button>}
       <button type="button" title="复制代码" aria-label="复制代码" onClick={copy}><Icon name={copied==='已复制'?'done':'copy'}/></button>
       <button type="button" title={expanded?'收起':'放大'} aria-label={expanded?'收起':'放大'} onClick={toggleSize}><Icon name={expanded?'small':'full'}/></button>
     </div>
     {copied && <div role="status" style={{padding:'5px 16px'}}>{copied}</div>}
     {source && <pre className="wtd-code" tabIndex={0}>{code}</pre>}
-    <div hidden={source}>
-      {run>0 ? <iframe ref={frame} key={run} sandbox="allow-scripts" referrerPolicy="no-referrer" title={title} srcDoc={doc}
+    <div ref={preview} className="wtd-preview" aria-hidden={source} inert={source}>
+      {running ? <iframe ref={frame} key={run} onLoad={syncPlayback} sandbox="allow-scripts" referrerPolicy="no-referrer" title={title} srcDoc={doc}
         allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"/> :
-        <div className="wtd-start">{enabled ?
-          <><button className="wtd-run" type="button" onClick={()=>setRun(1)}><Icon name="play"/>运行演示</button>
-          <small>{three?'Three.js · 在隔离窗口中运行':'HTML · 在隔离窗口中运行'}</small></> :
-          <span>开启 DSH 的代码工作工具后可运行演示，当前可查看和复制代码。</span>}</div>}
+        !enabled ? <div className="wtd-status">开启 DSH 的代码工作工具后会自动预览，当前可查看和复制代码。</div> :
+        run === null ? <div className="wtd-pending" aria-busy="true"/> :
+        <div className="wtd-status" role="status">演示已停止，可从工具栏重新运行。</div>}
     </div>
   </div>
 }

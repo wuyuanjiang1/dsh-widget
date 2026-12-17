@@ -13,7 +13,8 @@ import type { StateSpec } from '../shared/state.ts'
 import { validateState, evalState } from '../shared/state.ts'
 import { BUILD_TAG } from './build-tag.ts'
 import type { GraphSpec } from '../shared/graph.ts'
-import { compileGraph } from '../shared/graph.ts'
+import { compileGraph, mindTree } from '../shared/graph.ts'
+import { MindMap } from './mind-map.tsx'
 
 const HOT = 'var(--dsw-alias-primary, #4d6bfe)'
 const COLD = 'var(--dsw-alias-border, #d4d7dc)'
@@ -218,6 +219,17 @@ function Control({ c, value, onChange }: { c: import('../shared/state.ts').Contr
 }
 
 export function GraphView({ spec, onAction }: { spec: GraphSpec; onAction: (a: string, p: Record<string, unknown>) => void }) {
+  const legacy = (spec.layout.kind === 'tree' || spec.layout.kind === 'radial')
+    && /思维导图|脑图|mind[ -]?map/i.test(spec.title ?? '')
+    && !spec.state && !spec.nodes.some(n => n.gate) && !spec.edges.some(e => e.label)
+  if (legacy || spec.layout.kind === 'mindmap') {
+    const root = mindTree(spec.nodes, spec.edges)
+    if (root) return h(MindMap, { root, spec })
+  }
+  return h(StaticGraph, { spec })
+}
+
+function StaticGraph({ spec }: { spec: GraphSpec }) {
   const compiled = useMemo(() => compileGraph(spec), [spec])
   // 宽度超过卡片就按自然尺寸渲染 + 横向滚动，避免整张缩到看不清
   // 缩放比低于 0.75 时字号就小到看不清了 —— 宁可横向滚动也不缩

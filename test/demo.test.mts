@@ -1,6 +1,75 @@
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
-const dom = new JSDOM('<!doctype html><body><main></main></body>', {runScripts:'outside-only'})
+import { playback } from '../src/client/demo-playback.ts'
+
+// Run the sandbox driver with a deterministic browser clock. No real sleeps or GPU required.
+{
+  const sandbox = new JSDOM('<svg></svg>', {runScripts:'outside-only'})
+  const win = sandbox.window
+  let now = 100, next = 0
+  const frames = new Map<number, FrameRequestCallback>()
+  const timers = new Map<number, {fn:()=>void, delay:number}>()
+  Object.assign(win, {
+    requestAnimationFrame(fn:FrameRequestCallback) { frames.set(++next,fn); return next },
+    cancelAnimationFrame(id:number) { frames.delete(id) },
+    setTimeout(fn:()=>void,delay:number) { timers.set(++next,{fn,delay}); return next },
+    clearTimeout(id:number) { timers.delete(id) },
+  })
+  Object.defineProperty(win.performance,'now',{configurable:true,value:()=>now})
+  const animation = {
+    playState:'running', currentTime:90,
+    pause(){this.playState='paused'}, play(){this.playState='running'},
+  }
+  const manual = {...animation,playState:'paused'}
+  Object.assign(win.document,{getAnimations:()=>[animation,manual]})
+  let svgPaused = false
+  Object.assign(win.document.querySelector('svg')!,{
+    animationsPaused:()=>svgPaused,
+    pauseAnimations(){svgPaused=true}, unpauseAnimations(){svgPaused=false},
+  })
+  win.eval(playback)
+  const signal = (visible:boolean,source=win.parent) => win.dispatchEvent(
+    new win.MessageEvent('message',{source,data:{type:'widget:visibility',visible}}))
+  let timestamp = 0, ticks = 0
+  win.requestAnimationFrame(time=>{timestamp=time})
+  const unused = win.requestAnimationFrame(()=>assert.fail('cancelled frame'))
+  const interval = win.setInterval((step:number)=>{ticks+=step},50,2)
+  const timeout = win.setTimeout(()=>assert.fail('cancelled timer'),500)
+  now += 20
+  signal(false,null)
+  assert.equal(frames.size,2)
+  signal(false)
+  win.clearTimeout(timeout)
+  win.cancelAnimationFrame(unused)
+  const hidden = win.setTimeout(()=>{},100)
+  now += 5000
+  signal(false)
+  assert.equal(frames.size+timers.size,0)
+  assert.equal(win.performance.now(),120)
+  assert.equal(animation.playState,'paused')
+  assert.equal(svgPaused,true)
+  signal(true)
+  signal(true)
+  assert.equal(frames.size,1)
+  assert.deepEqual([...timers.values()].map(t=>t.delay),[30,100])
+  assert.equal(animation.playState,'running')
+  assert.equal(manual.playState,'paused')
+  assert.equal(svgPaused,false)
+  now += 30
+  for (const fn of frames.values()) fn(now)
+  assert.equal(timestamp,150)
+  assert.equal(win.performance.now(),150)
+  const [id,timer]=[...timers][0]!
+  timers.delete(id)
+  timer.fn()
+  assert.equal(ticks,2)
+  win.clearInterval(interval)
+  win.clearTimeout(hidden)
+  assert.equal(timers.size,0)
+  win.close()
+}
+
+const dom = new JSDOM('<!doctype html><body><main></main></body>', {runScripts:'outside-only',pretendToBeVisual:true})
 const w = dom.window
 Object.assign(globalThis,{window:w,document:w.document,HTMLElement:w.HTMLElement,Node:w.Node,IS_REACT_ACT_ENVIRONMENT:true})
 const {act,createElement:h}=await import('react')
@@ -22,14 +91,57 @@ const click = async (label:string) => {
   await act(async()=>btn.click())
 }
 const frame=()=>document.querySelector('iframe')
+let visibility: (inView:boolean,ratio?:number)=>void
+let observing = false
+Object.assign(globalThis,{IntersectionObserver:class {
+  constructor(callback:IntersectionObserverCallback) {
+    visibility = (inView,ratio=inView ? 1 : 0) =>
+      callback([{isIntersecting:inView,intersectionRatio:ratio} as IntersectionObserverEntry],this as any)
+  }
+  observe() { observing = true }
+  disconnect() { observing = false }
+}})
+const pageHidden = async (hidden:boolean) => act(async()=>{
+  Object.defineProperty(document,'hidden',{configurable:true,value:hidden})
+  document.dispatchEvent(new w.Event('visibilitychange'))
+})
 await render(true,true)
 assert.equal(document.querySelector('main')!.textContent,'raw')
+assert.equal(observing,false)
 await render(false)
-assert.equal(document.querySelector('.wtd-run'),null)
-await render()
 assert.equal(frame(),null)
-await click('运行演示')
+assert.equal(observing,false)
+assert.equal(document.querySelector('[title="重新运行"]'),null)
+await render()
+assert.equal(observing,true)
+assert.doesNotMatch(document.querySelector('main')!.textContent!,/运行演示/)
+await act(async()=>visibility(false))
+await act(async()=>visibility(true,0))
+assert.equal(frame(),null)
+await pageHidden(true)
+await act(async()=>visibility(true))
+assert.equal(frame(),null)
+await pageHidden(false)
 const original=frame()!
+assert.ok(original)
+assert.equal(observing,true)
+const messages: boolean[] = []
+original.contentWindow!.postMessage = ((message: any, origin: string) => {
+  assert.equal(origin, '*')
+  assert.equal(message.type, 'widget:visibility')
+  messages.push(message.visible)
+}) as typeof window.postMessage
+original.dispatchEvent(new w.Event('load'))
+await act(async()=>visibility(false))
+await act(async()=>visibility(false))
+await pageHidden(true)
+await act(async()=>visibility(true))
+await pageHidden(false)
+await pageHidden(true)
+await pageHidden(false)
+assert.deepEqual(messages,[true,false,true,false,true])
+await render()
+assert.equal(frame(),original)
 assert.equal(original.getAttribute('sandbox'),'allow-scripts')
 assert.match(original.srcdoc,/connect-src 'none'/)
 // Simulate width changes, expanding content and a vh layout reacting to host resize.
@@ -90,22 +202,45 @@ fire('Example script failure')
 assert.match(preview.window.document.querySelector('[role=alert]')!.textContent!,/Example script failure/)
 preview.window.close()
 await click('代码')
+assert.equal(messages.at(-1),false)
 assert.equal(document.querySelector('pre')!.textContent,'<p>test</p>')
 await click('预览')
+await act(async()=>visibility(true))
+assert.equal(messages.at(-1),true)
 assert.equal(frame(),original)
 await click('重新运行')
 assert.notEqual(frame(),original)
 await click('停止')
 assert.equal(frame(),null)
-await click('运行演示')
+await act(async()=>visibility(true)) // a queued callback after disconnect
+await pageHidden(true)
+await pageHidden(false)
+await click('代码')
+await click('预览')
+await render()
+assert.equal(frame(),null)
+assert.equal(observing,false)
+await click('重新运行')
+assert.ok(frame())
 await render(true,false,'<p>changed</p>')
 assert.equal(frame(),null)
-await click('运行演示')
+await act(async()=>visibility(true))
+assert.match(frame()!.srcdoc,/changed/)
 await render(false,false,'<p>changed</p>')
 assert.equal(frame(),null)
+Object.assign(globalThis,{__WIDGET_THREE__:'/* bundled three */'})
+await render(true,false,'<canvas></canvas>','widget-3d')
+assert.equal(frame(),null)
+await act(async()=>visibility(true))
+assert.match(frame()!.srcdoc,/bundled three/)
+await render(true,true)
+assert.equal(frame(),null)
+Reflect.deleteProperty(globalThis,'IntersectionObserver')
+await render()
+assert.ok(frame(),'visible fallback without IntersectionObserver')
 await render(true,false,'{"type":"card","body":"旧卡片"}','widget')
 assert.equal(document.querySelector('.wt-body')!.textContent,'旧卡片')
 await act(async()=>root.unmount())
 dispose()
 w.close()
-console.log('Native fences, permission changes, run lifecycle and JSON regression passed')
+console.log('Native fences, visible auto-preview, permission changes, stop/restart and JSON regression passed')
