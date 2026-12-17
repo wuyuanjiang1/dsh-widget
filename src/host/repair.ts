@@ -9,8 +9,7 @@
  *  - 子会话（subagent）不介入：它的输出不直接给用户。
  *  - 回合被取消时不 steer。
  *
- * 校验复用与客户端**完全相同**的校验器（protocol/graph/prims/program），
- * 所以 Host 判失败的东西，浏览器里一定也渲染不出来。
+ * 宿主只做静态校验。program.src 在此处始终是数据，执行和运行时错误处理交给客户端。
  */
 import { createHash } from 'node:crypto'
 import { validateWidget } from '../shared/protocol.ts'
@@ -19,24 +18,6 @@ import { validatePrims } from '../shared/prims.ts'
 import { validateProgram } from '../shared/program.ts'
 import { parseFirstJson } from '../shared/loose-json.ts'
 import { parseScene } from '../shared/scene.ts'
-import type { RuntimeResult } from './runtime-check.ts'
-
-/** 运行时预检回调（由 Host 注入；测试里可传假的）。 */
-export type RuntimeCheck = (src: string, names: string[], values: Record<string, number | string>) => RuntimeResult
-
-/** 从 program 规格里取控件/参数的默认值，用于跑一次运行时预检。 */
-function defaultsOf(spec: unknown): { names: string[]; values: Record<string, number | string> } {
-  const names: string[] = []
-  const values: Record<string, number | string> = {}
-  const s = spec as { params?: { name?: unknown; value?: unknown }[]; state?: { controls?: { id?: unknown; value?: unknown }[] } }
-  for (const p of s.params ?? []) {
-    if (typeof p.name === 'string') { names.push(p.name); values[p.name] = typeof p.value === 'number' ? p.value : 0 }
-  }
-  for (const c of s.state?.controls ?? []) {
-    if (typeof c.id === 'string') { names.push(c.id); values[c.id] = (c.value as number | string) ?? 0 }
-  }
-  return { names, values }
-}
 
 const TYPES = new Set(['math', 'circuit', 'plot', 'card', 'graph', 'prims', 'program'])
 
@@ -88,7 +69,7 @@ export function validateFenceBody(body: string): { ok: true; type: string } | { 
 }
 
 /** 找出需要修正的围栏；已修正过的指纹跳过。 */
-export function planRepair(text: string, corrected: ReadonlySet<string>, runtime?: RuntimeCheck): FenceFailure[] {
+export function planRepair(text: string, corrected: ReadonlySet<string>): FenceFailure[] {
   const failures: FenceFailure[] = []
   widgetFences(text).forEach(({body,three}, i) => {
     const fp = fingerprint(three ? 'widget-3d\n'+body : body)
@@ -101,18 +82,6 @@ export function planRepair(text: string, corrected: ReadonlySet<string>, runtime
     const result = validateFenceBody(body)
     if (!result.ok) {
       failures.push({ index: i + 1, fingerprint: fp, type: result.type, detail: result.detail, excerpt: body.trim().slice(0, 160).replace(/\s+/g, ' ') })
-      return
-    }
-    // 静态通过后再跑一次运行时预检：运行时报错同样会让用户看到坏卡
-    if (runtime !== undefined && result.type === 'program') {
-      const parsed = parseFirstJson(body)
-      if (parsed.ok) {
-        const { names, values } = defaultsOf(parsed.value)
-        const r = runtime((parsed.value as { src?: string }).src ?? '', names, values)
-        if (!r.ok) {
-          failures.push({ index: i + 1, fingerprint: fp, type: result.type, detail: `运行时：${r.detail}`, excerpt: body.trim().slice(0, 160).replace(/\s+/g, ' ') })
-        }
-      }
     }
   })
   return failures

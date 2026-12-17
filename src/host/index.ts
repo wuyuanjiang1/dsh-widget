@@ -5,7 +5,6 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import { buildCorrection, planRepair } from './repair.ts'
-import { checkProgramRuntime } from './runtime-check.ts'
 
 export const inject = ['systemPrompt']
 
@@ -92,12 +91,7 @@ function widgetSkillProvider() {
   }
 }
 
-export interface WidgetConfig {
-  /** Host 侧运行时预检（node:vm 重跑 program）。默认开；介意在 Host 执行模型代码可关掉。 */
-  runtimeCheck?: boolean
-}
-
-export function apply(ctx: Context, config?: WidgetConfig): void {
+export function apply(ctx: Context): void {
   // skill：模型画图前用 skill 工具加载 `widget`，拿到完整协议与视觉规范
   ctx.inject(['skills'], (scope) => {
     const skills = (scope as unknown as { skills: { registerProvider(p: unknown): void } }).skills
@@ -110,7 +104,7 @@ export function apply(ctx: Context, config?: WidgetConfig): void {
     text: SECTION_TEXT,
   })
 
-  installFenceRepair(ctx, config?.runtimeCheck !== false)
+  installFenceRepair(ctx)
 }
 
 
@@ -140,7 +134,7 @@ function textOfContent(content: unknown): string {
  * 在 `agent/turn-stopping` 边界检查本回合的 widget 围栏：
  * 校验失败就把诊断 steer 回同一回合，让模型在用户看到坏卡之前修好。
  */
-function installFenceRepair(ctx: Context, runtimeCheck: boolean): void {
+function installFenceRepair(ctx: Context): void {
   const states = new Map<string, RepairState>()
   const stateOf = (id: string): RepairState => {
     const found = states.get(id)
@@ -191,14 +185,7 @@ function installFenceRepair(ctx: Context, runtimeCheck: boolean): void {
       if (state.text === '') return
       if (state.correctionsTurn === payload.turn && state.correctionsThisTurn >= MAX_CORRECTIONS_PER_TURN) return
 
-      let runtimeChecks = 0
-      const failures = planRepair(state.text, state.corrected, runtimeCheck
-        ? (src, names, values) => {
-          if (runtimeChecks >= 3) return { ok: true, count: 0, dropped: 0 }   // 每回合最多预检 3 个，控制开销
-          runtimeChecks++
-          return checkProgramRuntime(src, names, values)
-        }
-        : undefined)
+      const failures = planRepair(state.text, state.corrected)
       if (failures.length === 0) return
       if (typeof agent.steer !== 'function') return
 

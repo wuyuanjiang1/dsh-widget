@@ -1,6 +1,5 @@
-import vm from 'node:vm'
+import { runWorker } from './program-worker.ts'
 import { validateProgram } from '../src/shared/program.ts'
-import { WORKER_SRC } from '../src/client/sandbox.ts'
 import { validatePrims } from '../src/shared/prims.ts'
 
 let pass = 0, fail = 0
@@ -14,18 +13,6 @@ t('拒绝: timeout 越界', !validateProgram({ type: 'program', src: 'return []'
 t('拒绝: 未知字段', !validateProgram({ type: 'program', src: 'return []', html: '<b>' }).ok)
 
 // ---- worker 运行时（vm 里跑真代码 + 假 self）----
-type Msg = { kind?: string; ok?: boolean; json?: string; error?: string; id?: string }
-function runWorker(src: string): Msg | null {
-  const out: Msg[] = []
-  // 不注入宿主 realm 的 Function：让 self.Function 来自 vm realm，用户代码才真的跑在隔离 realm 里
-  const self: any = { postMessage: (m: Msg) => out.push(m) }
-  self.self = self  // Worker 里 self 指向全局自身
-  const ctx = vm.createContext(self)   // self 即 vm 全局，等价 Worker 里的 self===globalThis
-  vm.runInContext(WORKER_SRC, ctx)
-  self.onmessage({ data: { kind: 'run', id: 'a1', src } })
-  return out[0] ?? null
-}
-
 const good = runWorker('var out=[]; for (var i=0;i<5;i++) out.push({p:"circle",cx:i*10,cy:0,r:3}); return out')
 t('循环生成 5 个 prims', good?.ok === true, good?.json?.slice(0, 40))
 if (good?.ok) { const v = validatePrims(JSON.parse(good.json!)); t('沙箱输出能过 validatePrims', v.ok, v.ok ? '' : v.error) }

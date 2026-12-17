@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { parseSkillFile } from '../src/host/index.ts'
 import { validateFenceBody } from '../src/host/repair.ts'
 import { validateState, evalState } from '../src/shared/state.ts'
-import { checkProgramRuntime } from '../src/host/runtime-check.ts'
+import { checkProgramRuntime } from './program-worker.ts'
 
 let pass = 0, fail = 0
 const t = (name: string, ok: boolean, detail = ''): void => {
