@@ -4,7 +4,9 @@
 
 > 用 widget-3d 在对话里画一个三叶结。拖动能绕着它看，用滑块调管径，能切换线框和实体，提供复位按钮。只在操作时重绘。
 
-下面是 [README](../README.md) 截图对应的完整示例。让模型原样输出这个代码块即可复现。插件在启动预览时提供 `THREE` 和 `THREE.OrbitControls`。
+[内置三叶结](scenes.md#三叶结)支持旋转和线框。这个自定义版本还可以调节管径。让模型原样输出这个代码块即可复现。插件在启动预览时提供 `THREE` 和 `THREE.OrbitControls`。
+
+![自定义三叶结管径滑块和线框按钮](shots/torus-knot.png)
 
 ````markdown
 ```widget-3d 三叶结 · Torus knot
