@@ -19,7 +19,7 @@
   output { color:var(--muted) }
   button[aria-pressed=true] { background:var(--surface) }
 </style>
-<div id="stage"></div>
+<div id="stage" data-widget-stage></div>
 <footer>
   <label>管径 <input type="range" min="0.12" max="0.76" step="0.02" value="0.58"><output>0.58</output></label>
   <button id="mesh" aria-pressed="false">线框</button>

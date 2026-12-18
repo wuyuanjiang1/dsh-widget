@@ -79,7 +79,7 @@ DSH3D.show(g,t=>{g.rotation.y=t*0.4})
 只有需要特殊相机、着色器、拾取、独立滑块或额外读数等功能时才自己写完整 HTML。仍用 `widget-3d`。内置 Three.js r187 和 `new THREE.OrbitControls(camera,renderer.domElement)`，其他插件和资源需自行内联。不要同时调用 `DSH3D.show`。
 
 - 场景、相机、渲染器、控制器各建一次。创建 WebGL2 失败时给出可读提示或二维替代。让主物体占据画面大部分，默认视角能看清前后关系。对标准材质提供环境光和方向光。
-- 观察绘图区尺寸，宽高为正时同步 `renderer.setSize(w,h)`、相机宽高比和投影矩阵，像素比最多 2。默认 `controls.enableZoom=false`，缩放用按钮，滚轮留给对话。重建模型时释放旧几何和材质。
+- 单画布用独立的 `<div data-widget-stage>` 包裹，控件和说明放在外面。插件放大时会调整这个容器的高度。用 `ResizeObserver` 观察它，宽高为正时同步 `renderer.setSize(w,h)`、相机宽高比和投影矩阵，暂停时也要重绘一帧。像素比最多 2。默认 `controls.enableZoom=false`，缩放用按钮，滚轮留给对话。重建模型时释放旧几何和材质。
 - 静态画面只在初始、尺寸、相机或参数变化时重绘。连续动画只建一个 requestAnimationFrame 循环，按帧时间戳或 performance.now() 的增量乘倍率更新模拟时间。插件会暂停离屏帧和定时器。不要用 Date.now() 驱动运动，恢复时不补帧、不重复启动。
 - 暂停时停止推进时间，拖动仍能更新视角。复位同步还原相机、模型、时间、速度、开关和读数。一个状态源驱动图和数值。
 

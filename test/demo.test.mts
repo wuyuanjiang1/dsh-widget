@@ -177,12 +177,41 @@ content = 360
 notifyResize!()
 await tick()
 assert.deepEqual(sizes,[910,1160,360])
+
+// Legacy generated scene: the drawing area is capped at 480px and the rest of
+// the card is a toolbar and a caption, which may wrap after a window resize.
+lw.document.body.innerHTML = '<main><section id="stage"><canvas></canvas></section><footer></footer></main>'
+const stage = lw.document.querySelector<HTMLElement>('#stage')!
+const stageHeight = () => parseInt(stage.style.getPropertyValue('--wtd-stage-height')) || 480
+let footer = 106
+Object.defineProperty(stage, 'offsetHeight', {get:stageHeight})
+stage.getBoundingClientRect = () => new lw.DOMRect(0,0,1100,stageHeight())
+lw.document.body.getBoundingClientRect = () => new lw.DOMRect(0,0,1100,stageHeight()+footer)
+const expand = (expanded:boolean, source=lw.parent) => lw.dispatchEvent(new lw.MessageEvent('message',{
+  source, data:{type:'widget:visibility',visible:true,expanded},
+}))
+expand(true,null)
+await tick()
+assert.equal(stageHeight(),480)
+expand(true)
+await tick()
+assert.equal(stageHeight(),804)
+footer = 146
+notifyResize!()
+await tick()
+assert.equal(stageHeight(),764)
+assert.deepEqual(sizes,[910,1160,360], 'fitted stages must not resize the parent frame')
+expand(false)
+await tick()
+assert.equal(stageHeight(),480)
+assert.equal(stage.hasAttribute('data-wtd-fit'),false)
 layout.window.close()
 const shell = document.querySelector('.wtd')!
 const matches = shell.matches.bind(shell)
-shell.matches = selector=>selector===':popover-open' ? false : matches(selector)
-const report = (height:number,source=original.contentWindow,origin='null') =>
-  w.dispatchEvent(new w.MessageEvent('message',{source,origin,data:{type:'widget:height',height}}))
+let popover = false
+shell.matches = selector=>selector===':popover-open' ? popover : matches(selector)
+const report = (height:number,source=original.contentWindow,origin='null',expanded=false) =>
+  w.dispatchEvent(new w.MessageEvent('message',{source,origin,data:{type:'widget:height',height,expanded}}))
 const height = ()=>original.style.getPropertyValue('--demo-h')
 report(910,null)
 report(910,original.contentWindow,'https://example.org')
@@ -192,6 +221,17 @@ assert.equal(height(),'910px')
 report(100000)
 assert.equal(height(),'1600px')
 report(360)
+assert.equal(height(),'360px')
+popover = true
+await act(async()=>shell.dispatchEvent(new w.Event('toggle')))
+report(800)
+report(240,original.contentWindow,'null',true)
+assert.equal(original.style.getPropertyValue('--expanded-h'),'240px')
+assert.equal(height(),'360px')
+popover = false
+await act(async()=>shell.dispatchEvent(new w.Event('toggle')))
+report(815,original.contentWindow,'null',true)
+assert.equal(original.style.getPropertyValue('--expanded-h'),'')
 assert.equal(height(),'360px')
 // Exercise the embedded error reporter independently of the host view.
 const preview = new JSDOM(original.srcdoc, {runScripts:'dangerously', pretendToBeVisual:true})

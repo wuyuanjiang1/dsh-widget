@@ -25,6 +25,30 @@ const bootstrap = `
   // Only send a size. A height-only viewport change is the host applying our last report.
   addEventListener('load', () => {
     let lastWidth = -1, lastViewport = -1, lastContent = -1, pending = false
+    let expanded = false, stage = null
+    // Earlier custom scenes used #stage or .stage with a fixed height cap.
+    // Only stretch a dedicated drawing area, never an arbitrary page or grid.
+    function drawingArea() {
+      const explicit = document.querySelectorAll('[data-widget-stage]')
+      if (explicit.length) return explicit.length === 1 ? explicit[0] : null
+      const canvases = document.querySelectorAll('canvas')
+      if (canvases.length !== 1) return null
+      const area = canvases[0].parentElement
+      return area.matches('.d3-stage, #stage, .stage') && !area.querySelector('button,input,select') ? area : null
+    }
+    addEventListener('message', event => {
+      if (event.source !== parent || event.data?.type !== 'widget:visibility') return
+      const open = event.data.expanded === true
+      if (expanded === open) return
+      expanded = open
+      if (stage) {
+        stage.removeAttribute('data-wtd-fit')
+        stage.style.removeProperty('--wtd-stage-height')
+      }
+      stage = open ? drawingArea() : null
+      lastWidth = -1
+      schedule()
+    })
     const measure = () => {
       pending = false
       const sameWidth = lastWidth === innerWidth
@@ -35,12 +59,23 @@ const bootstrap = `
       const body = document.body
       const rect = body.getBoundingClientRect()
       const bottom = rect.bottom + scrollY + (parseFloat(getComputedStyle(body).marginBottom) || 0)
+      if (stage?.isConnected && stage.offsetHeight) {
+        // Reserve the actual height of captions, padding and wrapped controls.
+        // The scene's own ResizeObserver updates the renderer and projection.
+        const reserved = Math.max(0, Math.ceil(bottom - stage.getBoundingClientRect().height))
+        const available = Math.max(160, innerHeight - reserved)
+        if (Math.abs(available - stage.offsetHeight) > 1 && stage.style.getPropertyValue('--wtd-stage-height') !== available + 'px') {
+          stage.style.setProperty('--wtd-stage-height', available + 'px')
+          stage.setAttribute('data-wtd-fit', '')
+        }
+        return
+      }
       const height = Math.ceil(Math.max(bottom, rect.top + scrollY + body.scrollHeight))
       const unchanged = sameWidth && height === lastContent
       lastContent = height
       if (heightOnly || unchanged) return
-      if (height > 0 && (height > innerHeight || height < innerHeight - 3))
-        parent.postMessage({type:'widget:height',height}, '*')
+      if (height > 0 && (expanded || height > innerHeight || height < innerHeight - 3))
+        parent.postMessage({type:'widget:height',height,expanded}, '*')
     }
     function schedule() {
       if (pending) return
@@ -99,6 +134,7 @@ button,select,input { font:inherit; accent-color:var(--ink) }
 button,select { background:transparent; color:inherit; border:1px solid var(--line); border-radius:20px; padding:6px 14px; cursor:pointer }
 button:hover { background:var(--surface) }
 canvas,svg { display:block; max-width:100% }
+[data-wtd-fit] { height:var(--wtd-stage-height) !important; max-height:none !important }
 </style><script>${playback}</script><script>${bootstrap}</script>${library}</head>${code}`
 }
 
@@ -117,7 +153,7 @@ function Icon({name}: {name: keyof typeof icons}) {
 
 const styles = `
 .wtd { --line:var(--dsw-alias-border-l2,#ddd); --ink:var(--dsw-alias-label-primary,#202020); --dim:var(--dsw-alias-label-secondary,#686868); --paper:var(--dsw-alias-bg-layer-1,#fff); --wash:color-mix(in srgb,var(--ink) 5%,var(--paper)); color:var(--ink); background:var(--paper); border:1px solid var(--line); border-radius:16px; overflow:hidden; margin:14px 0; font:13px/1.5 system-ui,sans-serif; width:100%; box-sizing:border-box; container-type:inline-size }
-.wtd:popover-open { margin:auto; width:min(1200px,96vw); max-height:94dvh; padding:0; box-shadow:0 18px 80px #0002 }
+.wtd:popover-open { display:flex; flex-direction:column; margin:auto; width:min(1200px,96vw); max-height:90dvh; padding:0; box-shadow:0 18px 80px #0002 }
 .wtd::backdrop { background:#0006 }
 .wtd .wtd-bar,.wtd .wtd-group,.wtd button,.wtd .wtd-name { display:flex; align-items:center; gap:6px }
 .wtd .wtd-bar { padding:9px 12px; border-bottom:1px solid var(--line); flex-wrap:wrap }
@@ -131,7 +167,10 @@ const styles = `
 .wtd .wtd-status { padding:28px 18px; color:var(--dim); text-align:center }
 .wtd pre.wtd-code,.wtd iframe,.wtd .wtd-pending { display:block; width:100%; height:var(--demo-h,clamp(340px,68cqw,520px)); margin:0; border:0; box-sizing:border-box }
 .wtd pre.wtd-code { max-height:72dvh; background:var(--wash); padding:16px; overflow:auto; font:12px/1.65 ui-monospace,monospace; white-space:pre; color:var(--ink) }
-.wtd:popover-open iframe,.wtd:popover-open pre.wtd-code { height:calc(90dvh - 64px); max-height:none }
+.wtd:popover-open .wtd-bar { flex:none }
+.wtd:popover-open .wtd-preview { display:flex; min-height:0; flex-direction:column }
+.wtd:popover-open iframe,.wtd:popover-open pre.wtd-code { height:90dvh; min-height:0; max-height:none }
+.wtd:popover-open iframe { height:var(--expanded-h,90dvh) }
 /* display:none would discard the child document's CSS animation timelines. */
 .wtd:not(:popover-open) { position:relative }
 .wtd .wtd-preview[aria-hidden=true] { position:absolute; inset:0; visibility:hidden; pointer-events:none }
@@ -152,8 +191,10 @@ function Demo({code, three, enabled, title}: {code:string; three:boolean; enable
   const stopped = run === 0
   const doc = useMemo(() => running ? demoDocument(code, three) : '', [code, three, running])
   function syncPlayback() {
-    // A sandboxed srcdoc has an opaque origin. Only send a visibility bit to this frame.
-    frame.current?.contentWindow?.postMessage({type:'widget:visibility', visible:visible.current}, '*')
+    // A sandboxed srcdoc has an opaque origin. Only send presentation flags.
+    frame.current?.contentWindow?.postMessage({
+      type:'widget:visibility', visible:visible.current, expanded:shell.current?.matches(':popover-open') ?? false,
+    }, '*')
   }
   useEffect(() => {
     if (!enabled || stopped) return
@@ -189,14 +230,19 @@ function Demo({code, three, enabled, title}: {code:string; three:boolean; enable
     function syncSize() {
       const open = el.matches(':popover-open')
       if (!open) el.removeAttribute('popover')
+      frame.current?.style.removeProperty('--expanded-h')
       setExpanded(open)
+      syncPlayback()
     }
     function measure(event: MessageEvent) {
       const target = frame.current
       if (!target || event.source !== target.contentWindow || event.origin !== 'null' ||
-          event.data?.type !== 'widget:height' || el.matches(':popover-open')) return
+          event.data?.type !== 'widget:height') return
+      const open = el.matches(':popover-open')
+      if (open !== (event.data.expanded === true)) return
       const height = event.data.height
-      if (Number.isFinite(height) && height > 0) target.style.setProperty('--demo-h', Math.max(140, Math.min(1600, Math.ceil(height))) + 'px')
+      if (!Number.isFinite(height) || height <= 0) return
+      target.style.setProperty(open ? '--expanded-h' : '--demo-h', Math.max(140, Math.min(1600, Math.ceil(height))) + 'px')
     }
     el.addEventListener('toggle', syncSize)
     window.addEventListener('message', measure)
