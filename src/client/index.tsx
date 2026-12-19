@@ -1,4 +1,5 @@
 /** Native Chat fence layers. The DOM adapter is for older DSH hosts without a fence slot. */
+import { registerCards } from './tool-card.tsx'
 import { disposeSharedSandbox } from './sandbox.ts'
 import { DemoFence, type Fence } from './demo.tsx'
 import { createElement as h, type ReactNode } from 'react'
@@ -230,6 +231,7 @@ export function apply(ctx: Context): () => void {
     const dispose = installDomFenceRenderer(send)
     return () => { dispose(); disposeSharedSandbox() }
   }
+  registerCards(ctx, WidgetFence)
   ctx.slots.inject(FENCE_SLOT, () => {
     native = true
     legacy?.()

@@ -208,8 +208,7 @@ export function compileExprDiag(expr: string, paramNames: string[]): ExprDiag {
   }
   const FN: Record<string, (n: number) => number> = { sin: Math.sin, cos: Math.cos, tan: Math.tan, sqrt: Math.sqrt, abs: Math.abs, exp: Math.exp, log: Math.log, ln: Math.log }
   const CONST: Record<string, number> = { pi: Math.PI, e: Math.E }
-  if (!/^[A-Za-z0-9_+\-*/^().\s]{1,120}$/.test(expr)) return () => null
-  const tokens = expr.match(/([A-Za-z_]+|\d+\.?\d*|[+\-*/^()])/g)
+  const tokens = expr.match(/([A-Za-z_][A-Za-z0-9_]*|\d+\.?\d*|[+\-*/^()])/g)
   if (tokens === null) return bad('tokenizer 返回空')
   if (tokens.join('') !== expr.replace(/\s+/g, '')) return bad(`token 拼接不等于原文: tokens=[${tokens.join(',')}]`)
   if (paramNames.some((n) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(n))) return bad(`paramNames 非法: ${JSON.stringify(paramNames)}`)
@@ -226,30 +225,36 @@ export function compileExprDiag(expr: string, paramNames: string[]): ExprDiag {
     const t = next()
     if (t === undefined) return null
     if (t === '(') { const e = expr0(); return next() === ')' ? e : null }
-    if (t === '-') { const a = primary(); return a === null ? null : { k: 'un', op: '-', a } }
-    if (t === '+') return primary()
     if (isNum(t)) return { k: 'num', v: parseFloat(t) }
     if (isIdent(t)) {
       if (peek() === '(') {
-        if (FN[t] === undefined) return null
+        if (!Object.hasOwn(FN,t)) return null
         next(); const a = expr0(); if (a === null || next() !== ')') return null
         return { k: 'call', fn: t, a }
       }
-      if (t === 'x' || paramNames.includes(t) || CONST[t] !== undefined) return { k: 'var', name: t }
+      if (t === 'x' || paramNames.includes(t) || Object.hasOwn(CONST,t)) return { k: 'var', name: t }
       // 报清楚是哪个名字不认识，而不是含糊的「解析失败 @token[n]」
       unknownName = t
       return null
     }
     return null
   }
-  function power(): Node | null {
-    let a = primary(); if (a === null) return null
-    while (peek() === '^') { next(); const b = primary(); if (b === null) return null; a = { k: 'bin', op: '^', a, b } }
-    return a
+  // Exponents associate to the right and bind more tightly than a leading sign.
+  function signedPower(): Node | null {
+    if (peek() === '-' || peek() === '+') {
+      const sign = next()
+      const a = signedPower()
+      return a === null || sign === '+' ? a : { k: 'un', op: '-', a }
+    }
+    const a = primary()
+    if (a === null || peek() !== '^') return a
+    next()
+    const b = signedPower()
+    return b === null ? null : { k: 'bin', op: '^', a, b }
   }
   function term(): Node | null {
-    let a = power(); if (a === null) return null
-    while (peek() === '*' || peek() === '/') { const op = next()!; const b = power(); if (b === null) return null; a = { k: 'bin', op, a, b } }
+    let a = signedPower(); if (a === null) return null
+    while (peek() === '*' || peek() === '/') { const op = next()!; const b = signedPower(); if (b === null) return null; a = { k: 'bin', op, a, b } }
     return a
   }
   function expr0(): Node | null {

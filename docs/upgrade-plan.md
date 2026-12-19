@@ -1,6 +1,6 @@
 # dsh-widget 升级方案 · 让需要操作的回答稳定出图
 
-基于 dsh-widget v0.7.2 和 [DeepSeek Harness GenUI v0.15.5](https://github.com/pengyue-polaron/deepseek-harness-genui/tree/23d429a322cb39eb9c7f647a018a4b119ef4ffe6)。下文的版本号、接口名和验收目标均为提案。对比依据是源码和本机宿主接口检查，尚未用同一模型做两款插件的触发率对照实验。
+基于 dsh-widget v0.7.2 和 [DeepSeek Harness GenUI v0.15.5](https://github.com/pengyue-polaron/deepseek-harness-genui/tree/23d429a322cb39eb9c7f647a018a4b119ef4ffe6)。P0 已有 v0.8 本地实现，P1、P2 和验收目标仍为提案。对比依据是源码和本机宿主接口检查，尚未用同一模型做两款插件的触发率对照实验。
 
 ## 先看用户会得到什么
 
@@ -18,19 +18,21 @@
 | 继续操作 | [按会话读回保存的数据](https://github.com/pengyue-polaron/deepseek-harness-genui/blob/23d429a322cb39eb9c7f647a018a4b119ef4ffe6/src/tools.ts#L411-L436)，[版本管理](https://github.com/pengyue-polaron/deepseek-harness-genui/blob/23d429a322cb39eb9c7f647a018a4b119ef4ffe6/src/artifacts/registry.ts#L218-L329)支持失败恢复。 | 我们已有按钮动作和本地缓存，缺少对话内统一的控件状态、稳定标识和版本回退。 |
 | 生成质量 | [设计规范和交互约定](https://github.com/pengyue-polaron/deepseek-harness-genui/blob/23d429a322cb39eb9c7f647a018a4b119ef4ffe6/src/prompt.ts#L32-L56)配合[本地编译和依赖白名单](https://github.com/pengyue-polaron/deepseek-harness-genui/blob/23d429a322cb39eb9c7f647a018a4b119ef4ffe6/src/artifacts/builder.ts#L1-L20)。多文件 React 适合复杂表单与工作流。 | 为图例、单位、主控件和动态读数统一样式。继续用现成的三维、导图和函数渲染器，减少模型手写页面的机会。 |
 
-**关键判断**　回答末尾的展示逻辑能提高已有应用的可见性。它无法把一条没有工具调用的纯文本回答变成应用。我们的 [WidgetFence](../src/client/index.tsx) 依赖模型先写对围栏，[planRepair](../src/host/repair.ts) 只能检查已经出现的围栏。漏画与画错需要分开处理。
+**关键判断**　回答末尾的展示逻辑能提高已有应用的可见性。它无法把一条没有工具调用的纯文本回答变成应用。v0.7.2 的 [WidgetFence](../src/client/index.tsx) 依赖模型先写对围栏，[planRepair](../src/host/repair.ts) 只能检查已经出现的围栏。漏画与画错需要分开处理。
 
 ## 分阶段实施
 
 ### P0 · v0.8　让常见任务稳定出图
 
-1. 设置提供「按需」「优先可视化」「仅明确要求」三档，默认按需。用户明确说只要文字、源码或文件时优先遵守。闲聊、翻译、简单查值、缺少关键数据时避免硬塞卡片。
-2. 在宿主提示中放少量对照例子。问「振幅是什么」可用文字，问「振幅和频率分别怎样影响波形」优先双滑块曲线。显式画图请求优先级更高。简单预设直接给出最短写法，不强制先加载整份 Skill。
-3. 试做一个只接收声明式数据的工具 `widget_render({id, title, spec})`。首批只接 `plot`、思维导图和内置三维预设，复用原有静态校验器。旧围栏、自定义 HTML 和脚本继续走原路径。宿主不得编译或执行模型脚本。
-4. 客户端按会话、轮次、作品 ID 合并工具结果。优先保留正文中已有的同一卡片，成功结果缺少正文卡片时才挂到 `conversation.chat.turnTail`。工具行只保留摘要或定位按钮。不支持末尾插槽时回退到工具行，缺少工具服务时继续用围栏。工具失败时展示可恢复提示，绝不把空壳当作成功。仅在用户只要一张图、宿主确认已接收有效结果且没有其他任务时，才考虑调用 `exec.concludeTurn()`。多步骤任务要允许继续输出。
-5. 仅对明确要求可交互结果、信息充分且整轮既无目标围栏也无成功工具结果的请求，试验一次补发提示。与现有格式修复共用每回合一次的预算。取消、子会话、权限关闭、用户明确要求纯文字时跳过。隐式请求不自动重试。
+[宿主工具](../src/host/visual.ts)、[参数校验](../src/shared/render.ts) 和 [对话展示](../src/client/tool-card.tsx) 已接入。[自动化测试](../test/render-tool.test.mts) 覆盖三个偏好、失败回退、会话隔离、结果回放和重复展示。真实模型的出图率仍待测量。
 
-本机 DSH Desktop 0.3.0-rc.2 包内可见 `conversation.chat.turnTail` 列表插槽、`tool.call.toolview` 工具视图和 `concludeTurn()` 接口。开发第一步用最小插件核实事件字段、折叠与会话回放，再决定各宿主版本是否启用。接口存在不能证明跨版本行为相同。
+1. 设置提供「优先可视化」「智能判断」「仅明确要求」三档，默认优先可视化。用户明确说只要文字、源码或文件时优先遵守。闲聊、翻译、简单查值、缺少关键数据时避免硬塞卡片。
+2. 在宿主提示中放少量对照例子。问「振幅是什么」可用文字，问「振幅和频率分别怎样影响波形」优先双滑块曲线。显式画图请求优先级更高。简单预设直接给出最短写法，不强制先加载整份 Skill。
+3. 提供一个只接收声明式数据的工具 `widget_render({id, title, spec})`。首批只接 `plot`、思维导图和内置三维预设，复用原有静态校验器。旧围栏、自定义 HTML 和脚本继续走原路径。宿主不得编译或执行模型脚本。
+4. 客户端按会话、轮次、作品 ID 合并工具结果。优先保留正文中已有的同一卡片，成功结果缺少正文卡片时才挂到 `conversation.chat.turnTail`。工具行只保留摘要或定位按钮。不支持末尾插槽时回退到工具行，缺少工具服务时继续用围栏。工具失败时展示可恢复提示，绝不把空壳当作成功。仅在用户只要一张图、宿主确认已接收有效结果且没有其他任务时，才考虑调用 `exec.concludeTurn()`。多步骤任务要允许继续输出。
+5. 仅对明确要求可交互结果、信息充分且整轮既无目标围栏也无成功工具结果的请求，尝试一次补发提示。与现有格式修复共用每回合一次的预算。取消、子会话、权限关闭、用户明确要求纯文字时跳过。隐式请求不自动重试。
+
+本机 DSH Desktop 0.3.0-rc.2 包内可见 `conversation.chat.turnTail` 列表插槽、`tool.call.toolview` 工具视图和 `concludeTurn()` 接口。当前用模拟事件验证了回放和去重，并在浏览器中操作过四种示例。仍需在桌面端实测工具折叠、会话重开和跨版本行为。
 
 ### P1 · v0.9　让下一轮能接着改
 
