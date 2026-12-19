@@ -32,7 +32,7 @@ const define = {
 
 await build({
   name: 'host', entry: { index: 'src/host/index.ts' }, outDir: 'lib', format: ['esm'],
-  deps: { neverBundle: ['@deepseek-ai/schemastery'] }, platform: 'node', target: 'es2024', dts: false, clean: false, sourcemap: false,
+  platform: 'node', target: 'es2024', dts: false, clean: false, sourcemap: false,
   outputOptions: { entryFileNames: '[name].js' },
 })
 

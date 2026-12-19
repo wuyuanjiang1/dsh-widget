@@ -2,7 +2,7 @@
 
 **在 DeepSeek Harness 对话里生成可以直接操作的图。** 试着问「画一个三叶结，让我拖着转」。模型把图放进回答，你可以换个角度、切换线框，或者接着问下一句。拖动和调参都在本地完成。
 
-[下载 ZIP](https://github.com/wuyuanjiang1/dsh-widget/archive/refs/heads/main.zip) · [快速安装](#快速安装) · [出图偏好](#出图偏好) · [放大演示](#放大演示) · [三维示例](docs/scenes.md) · [控件写法](#控件写法) · [常见问题](#常见问题)
+[下载 ZIP](https://github.com/wuyuanjiang1/dsh-widget/archive/refs/heads/main.zip) · [快速安装](#快速安装) · [放大演示](#放大演示) · [三维示例](docs/scenes.md) · [控件写法](#控件写法) · [常见问题](#常见问题)
 
 ![拖动三叶结查看背面，逐支讲解摄影入门思维导图，再拖动阻尼系数滑块观察振动曲线](docs/widget-demo-01212a71.gif)
 
@@ -11,7 +11,7 @@
 ## 快速安装
 
 1. [下载 ZIP](https://github.com/wuyuanjiang1/dsh-widget/archive/refs/heads/main.zip) 并解压。仓库已包含构建产物。
-2. 在 DSH 桌面端打开 **插件 → Add plugin**，选择解压后包含 `package.json` 的插件目录，启用插件。
+2. 在 DSH 桌面端打开 **插件 → Add plugin**，选择包含 `package.json` 的 `dsh-widget-main` 目录，启用插件。
 3. 要看 HTML 或 3D 演示，请开启 DSH 的 **代码工作工具**。三维演示还需要 WebGL2。
 4. 新建对话，发送下面这句话。
 
@@ -33,37 +33,6 @@ dsh plugin --profile desktop add "$PWD"
 ```
 
 Web 端将最后一行的 `desktop` 换成 `web`。用 Git 安装且工作区干净时，在仓库目录运行 `git pull --ff-only` 即可更新。用 ZIP 安装时，将新版解压到原插件目录。升级后重新加载插件并刷新 DSH 窗口。
-
-</details>
-
-## 出图偏好
-
-v0.8 默认 **优先可视化**。试着直接问「阻尼越大，振动为什么消失得越快？」模型可以在解释旁配一条曲线，让你拖动阻尼系数观察振幅变化。只想读文字时，加一句「只用文字解释」即可。
-
-| 偏好 | `visualMode` | 适用场景 |
-| --- | --- | --- |
-| 优先可视化（默认） | `visual` | 解释参数变化、空间运动、知识结构时，主动考虑加一张能操作的图 |
-| 智能判断 | `auto` | 关系较复杂、需要反复比较或明确要求时画图 |
-| 仅明确要求 | `explicit` | 你提出画图、演示或修改图形时才画 |
-
-偏好会影响模型的选择。闲聊、翻译、简单查值仍建议用文字，缺少数据时先询问。模型漏掉明确要求的曲线、导图或内置三维演示时，插件会在支持的宿主上尝试补图，与格式纠错合计每轮最多一次。普通解释不会自动追加模型请求。
-
-支持 `widget_render` 的宿主可以直接接收连续函数曲线、可折叠思维导图、日地月和三叶结。工具执行成功后，图会留在回答末尾。同轮用相同 ID 修改时保留最后成功的一版。旧版宿主没有末尾展示区时，查看工具行即可。工具不可用或需要自定义图形时，仍可使用原来的代码块。
-
-<details>
-<summary>如何更改偏好</summary>
-
-在插件配置中找到「对话出图偏好」。如果本地安装没有显示该项，可以在插件目录的 `cordis.patch.yml` 中给已有的 `dsh-widget` 条目加上 `config`。下面的例子切换到智能判断。
-
-```yaml
-- insert:
-    - id: dsh-widget
-      name: '@wuyuan/dsh-widget'
-      config:
-        visualMode: auto
-```
-
-重新加载插件后新建对话。恢复默认时把值改为 `visual`。
 
 </details>
 

@@ -77,7 +77,7 @@ const {createRoot}=await import('react-dom/client')
 const {apply}=await import('../src/client/index.tsx')
 const layers = new Map()
 const dispose=apply({slots:{
-  inject(name,cb){if(name==='conversation.chat.markdown.fence')cb()},
+  inject(name,cb){assert.equal(name,'conversation.chat.markdown.fence');cb()},
   register(opts,layer){layers.set(opts.key,layer);return ()=>layers.delete(opts.key)},
 },configForms:{developerTools:{enabled:{}}}} as any)
 assert.deepEqual([...layers.keys()],['widget','widget-html','widget-3d'])
