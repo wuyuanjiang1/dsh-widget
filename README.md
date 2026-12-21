@@ -196,4 +196,8 @@ npm run check
 
 `npm run check` 会构建宿主和客户端，运行协议、示例、交互和沙箱测试。修改源码后请一并提交更新的 `lib/`，让用户可以直接从仓库安装。
 
-[MIT 许可证](LICENSE) · [Three.js 许可证](lib/three-LICENSE.txt)
+## 许可证
+
+本项目采用 [MITNC-1.0（MIT + NO CLAUDE）](LICENSE) 源码可用许可证。除第 2 条列明的 Anthropic 及其他排除对象外，使用者可按条款使用、修改、分发和商用。再分发时须保留版权声明、许可声明和第 2 条排除条款。
+
+第三方组件沿用各自的许可证，详见 [Three.js 许可证](lib/three-LICENSE.txt) 等随附声明。
