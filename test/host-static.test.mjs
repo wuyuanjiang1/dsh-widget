@@ -35,10 +35,12 @@ for (const config of [undefined, { runtimeCheck: true }, { runtimeCheck: false }
   assert.equal(messages.length, 0, 'runtime errors must stay on the client')
   runTurn(2, [program, fence({ type: 'program' })].join('\n'))
   assert.equal(messages.length, 1, 'a structural error still triggers one repair')
+  assert.equal(messages[0].source.form, undefined, 'do not publish a repair notice')
+  assert.equal(messages[0].source.summary, undefined)
   const diagnostic = messages[0].content[0].text
   assert.match(diagnostic, /fence=2 .*type=program/)
   assert.doesNotMatch(diagnostic, /client-only|fence=1 /)
 }
 
 assert.doesNotMatch(bundle, /['"](?:node:)?vm['"]|\b(?:eval|Function|runInNewContext|runInContext)\s*\(|\bruntimeCheck\b/)
-console.log('✓ 宿主构建产物只做静态校验，旧配置无法启用求值，结构错误仍会去重纠错')
+console.log('✓ 宿主只对围栏做静态校验，旧配置无法启用脚本求值，结构错误仍会去重纠错')

@@ -1,6 +1,6 @@
 {
   "name": "@wuyuan/dsh-widget",
-  "version": "0.8.0",
+  "version": "0.8.2",
   "description": "在 DeepSeek Harness 里说一句「画个 XX」，它就在对话里画出来。能点、能拖、能改，不用切窗口。",
   "type": "module",
   "main": "lib/index.js",
@@ -37,8 +37,9 @@
   "scripts": {
     "build": "node build.mjs",
     "build:rig": "node test/rig/build.mjs",
-    "test": "tsx test/prims.test.mts && tsx test/state.test.mts && tsx test/graph.test.mts && tsx test/mind-map.test.mts && tsx test/program.test.mts && tsx test/repair.test.mts && node test/host-static.test.mjs && tsx test/runtime-check.test.mts && tsx test/skill.test.mts && tsx test/tex.test.mts && tsx test/math.test.mts && tsx test/demo.test.mts && tsx test/scene.test.mts && tsx test/program-view.test.mts && tsx test/sandbox.test.mts && tsx test/render-tool.test.mts",
-    "check": "npm run build && npm test"
+    "test": "tsx test/prims.test.mts && tsx test/state.test.mts && tsx test/graph.test.mts && tsx test/mind-map.test.mts && tsx test/program.test.mts && tsx test/repair.test.mts && node test/host-static.test.mjs && tsx test/runtime-check.test.mts && tsx test/skill.test.mts && tsx test/tex.test.mts && tsx test/math.test.mts && tsx test/demo.test.mts && tsx test/scene.test.mts && tsx test/program-view.test.mts && tsx test/sandbox.test.mts && tsx test/render-tool.test.mts && tsx test/plot-drag.test.mts",
+    "check": "npm run typecheck && npm run build && npm test",
+    "typecheck": "tsc --noEmit"
   },
   "engines": {
     "dsh": "^0.2.2-rc.1 || ^0.3.0-rc.1",
@@ -55,9 +56,10 @@
     "svg"
   ],
   "author": "wuyuan",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "devDependencies": {
     "@testing-library/react": "^16.3.3",
+    "@types/node": "^22.20.8",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "esbuild": "0.28.2",

@@ -43,7 +43,7 @@ const SHAPES = new Set(['rect', 'round', 'pill', 'circle', 'diamond', 'text', 'i
 const isShape = (s: string): s is Extract<ShapeSpec, string> => SHAPES.has(s)
 const GATES = new Set(['and', 'or', 'nand', 'nor', 'xor', 'xnor', 'not', 'buf', 'mux'])
 
-export const GRAPH_LIMITS = { nodes: 40, edges: 80, label: 64, sub: 48 } as const
+export const GRAPH_LIMITS = { nodes: 40, mindmapNodes: 64, edges: 80, label: 64, sub: 48 } as const
 
 function colorOk(c: unknown): boolean { if (typeof c !== 'string') return false; return /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(c) || ['primary', 'text', 'muted', 'border', 'surface', 'surface2', 'danger', 'success', 'warning', 'accent', 'none', 'transparent'].includes(c) }
 
@@ -52,12 +52,14 @@ export function validateGraph(raw: unknown): GraphResult {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return fail('graph 必须是对象')
   const o = raw as Record<string, unknown>
   for (const k of Object.keys(o)) if (!['type', 'title', 'nodes', 'edges', 'layout', 'state', 'note', 'action', 'width', 'height'].includes(k)) return fail(`未知字段 "${k}"`)
-  if (!Array.isArray(o.nodes) || o.nodes.length < 1 || o.nodes.length > GRAPH_LIMITS.nodes) return fail(`nodes 需要 1–${GRAPH_LIMITS.nodes} 个`)
   if (!Array.isArray(o.edges) || o.edges.length > GRAPH_LIMITS.edges) return fail(`edges 最多 ${GRAPH_LIMITS.edges} 条`)
   if (typeof o.layout !== 'object' || o.layout === null) return fail('layout 必须是对象')
   const L = o.layout as Record<string, unknown>
   for (const k of Object.keys(L)) if (!['kind', 'dir', 'gapX', 'gapY', 'radius'].includes(k)) return fail(`layout: 未知字段 "${k}"`)
   if (L.kind !== 'layered' && L.kind !== 'tree' && L.kind !== 'mindmap' && L.kind !== 'radial' && L.kind !== 'manual') return fail('layout.kind 必须是 layered/tree/mindmap/radial/manual')
+  // Mind maps can collapse branches instead of laying out every child at once.
+  const limit = L.kind==='mindmap' ? GRAPH_LIMITS.mindmapNodes : GRAPH_LIMITS.nodes
+  if (!Array.isArray(o.nodes) || o.nodes.length < 1 || o.nodes.length > limit) return fail(`nodes 需要 1–${limit} 个（包括根和分支）`)
   const layout: GraphLayout = { kind: L.kind }
   if (L.dir !== undefined) { if (L.dir === 'LR' || L.dir === 'TB' || L.dir === 'RL' || L.dir === 'BT') layout.dir = L.dir; else return fail('layout.dir 非法') }
   for (const k of ['gapX', 'gapY', 'radius'] as const) { const v = L[k]; if (v !== undefined) { if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 400) return fail(`layout.${k} 非法`); layout[k] = v } }

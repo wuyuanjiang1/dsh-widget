@@ -2,7 +2,7 @@ import { extractWidgetFences, validateFenceBody, planRepair, buildCorrection } f
 let pass = 0, fail = 0
 const t = (n: string, ok: boolean, d = '') => { ok ? pass++ : fail++; console.log(`${ok ? '✓' : '✗'} ${n}${d ? '  ' + d : ''}`) }
 
-const good = '{"type":"plot","expr":"a*sin(b*x)","params":[{"name":"a","value":1,"min":0,"max":3}],"xMin":-6.28,"xMax":6.28}'
+const good = '{"type":"plot","expr":"a*sin(x)","params":[{"name":"a","value":1,"min":0,"max":3}],"xMin":-6.28,"xMax":6.28}'
 const badField = '{"type":"plot","expr":"a*x","foo":1,"xMin":0,"xMax":1}'
 const badJson = '{"type":"plot",,}'
 const badType = '{"type":"html","code":"<b>x</b>"}'

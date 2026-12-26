@@ -1,16 +1,17 @@
-import { compileExprDiag, validateWidget } from './protocol.ts'
-import { validateGraph } from './graph.ts'
+import { validateWidget } from './protocol.ts'
+import { validateGraph, type GraphResult } from './graph.ts'
 import { parseScene } from './scene.ts'
 
+export const FENCE_TYPES = new Set(['math', 'circuit', 'plot', 'sine', 'binary-search', 'damping', 'card', 'graph', 'mindmap', 'prims', 'program'])
 export const TOOL = 'widget_render'
-export type Card = { card: typeof TOOL; id: string; title: string; kind: 'plot' | 'mindmap' | 'scene'; code: string }
+export type Card = { card: typeof TOOL; id: string; title: string; kind: 'plot' | 'binary-search' | 'damping' | 'mindmap' | 'scene'; code: string }
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const label = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0
 const only = (v: Record<string, unknown>, keys: string[]) => Object.keys(v).every(k => keys.includes(k))
 
 // Give the model a shallow tree. IDs, edges and balanced layout belong to the client.
-function tree(spec: Record<string, unknown>, title: string) {
-  if (!only(spec, ['type','root','branches']) || !label(spec.root) || !Array.isArray(spec.branches) || !spec.branches.length) return null
+function tree(spec: Record<string, unknown>, title?: string) {
+  if (!only(spec, ['type','title','root','branches']) || !label(spec.root) || !Array.isArray(spec.branches) || !spec.branches.length) return null
   const nodes = [{ id: 'root', label: spec.root }]
   const edges: {from:string; to:string}[] = []
   function add(from: string, text: string) {
@@ -27,7 +28,15 @@ function tree(spec: Record<string, unknown>, title: string) {
       add(parent, item)
     }
   }
-  return { type:'graph', title, layout:{kind:'mindmap'}, nodes, edges }
+  return { type:'graph', title:title ?? spec.title, layout:{kind:'mindmap'}, nodes, edges }
+}
+
+// Tool calls and both fence adapters must accept exactly the same compact tree.
+export function validateGraphInput(input: unknown, title?:string): GraphResult {
+  if (!record(input) || input.type !== 'mindmap') return validateGraph(input)
+  const graph = tree(input,title)
+  if (!graph) return {ok:false,error:'思维导图需要 root 和 branches，每支使用 label 和字符串数组 items'}
+  return validateGraph(graph)
 }
 
 export function prepareCard(input: unknown): Card | string {
@@ -48,29 +57,19 @@ export function prepareCard(input: unknown): Card | string {
     return card('scene', spec)
   }
   if (spec.type === 'mindmap') {
-    const graph = tree(spec,title)
-    if (!graph) return '思维导图需要 root 和 branches，每支使用 label 和字符串数组 items'
-    const result = validateGraph(graph)
+    const result = validateGraphInput(spec,title)
     if (!result.ok) return result.error
-    return card('mindmap',graph)
+    return card('mindmap',result.spec)
   }
-  if (spec.type !== 'plot' || !only(spec,['type','expr','formula','params','xMin','xMax','yMin','yMax'])) return '仅支持 plot、mindmap 或 preset。自定义示例请使用 widget 围栏'
-  const plot = { ...spec, title }
-  const result = validateWidget(plot)
+  if (spec.type !== 'plot' && spec.type !== 'sine' && spec.type !== 'binary-search' && spec.type !== 'damping') {
+    return '仅支持 plot、sine、damping、binary-search、mindmap 或 preset。自定义示例请使用 widget 围栏'
+  }
+  if ('state' in spec || 'width' in spec || 'height' in spec) return '工具不接收 state、width 或 height，曲线滑块请用 params'
+  const result = validateWidget({...spec,title})
   if (!result.ok) return result.error
-  if (result.widget.type !== 'plot') return '需要 plot'
-  const { expr, params, yMin, yMax } = result.widget
-  if (yMin !== undefined && yMax !== undefined && yMax <= yMin) return 'yMax 必须大于 yMin'
-  const names = (params ?? []).map(p=>p.name)
-  if (new Set(names).size !== names.length) return '参数名不能重复'
-  const variables = new Set(expr.match(/[A-Za-z_][A-Za-z0-9_]*(?![A-Za-z0-9_]|\s*\()/g))
-  for (const name of names) {
-    if (['pi','e'].includes(name) || Object.hasOwn(Object.prototype,name)) return '请更换保留参数名 '+name
-    if (!variables.has(name)) return '表达式没有使用滑块参数 '+name
-  }
-  const check = compileExprDiag(expr, names)
-  if (!check.ok) return check.reason
-  return card('plot',plot)
+  const expected=spec.type==='sine'?'plot':spec.type
+  if (result.widget.type !== expected) return '控件类型不一致'
+  return card(result.widget.type,result.widget)
 }
 
 // Treat replayed metadata as untrusted. In particular never pass arbitrary text to DemoFence.
@@ -80,10 +79,10 @@ export function readCard(value: unknown): Card | null {
   try {
     const spec = JSON.parse(value.code)
     if (!record(spec)) return null
-    if (value.kind === 'scene' && (spec.preset === 'knot' || spec.preset === 'solar') && only(spec,['preset'])) {
+    if (value.kind === 'scene' && 'preset' in spec && parseScene(value.code)?.ok) {
       return {card:TOOL,id:value.id,title:value.title,kind:'scene',code:JSON.stringify(spec)}
     }
-    if (value.kind === 'plot' && spec.type === 'plot') {
+    if ((value.kind === 'plot' || value.kind === 'binary-search' || value.kind === 'damping') && spec.type === value.kind && !('preset' in spec)) {
       const { title: _, ...plot } = spec
       const checked = prepareCard({ id:value.id, title:value.title, spec:plot })
       return typeof checked === 'string' ? null : checked

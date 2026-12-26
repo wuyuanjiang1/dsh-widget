@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useSyncExternalStore, type ComponentType } from 'react'
-import { TOOL, receipt, type Card } from '../shared/render.ts'
+import { TOOL, receipt, validateGraphInput, type Card } from '../shared/render.ts'
+import { validateWidget } from '../shared/protocol.ts'
 import { DemoFence } from './demo.tsx'
 
 const DATA_KEY = 'dsh-widget'
@@ -51,7 +52,7 @@ type Hook = (selector:(v:boolean)=>boolean)=>boolean
 type Base = {sessionId:string;useInteractivePreview?:Hook}
 type Row = Base & {phase:string;callId:string;block:{meta?:unknown;content?:unknown;isError?:boolean;call?:{argsRaw?:string}}}
 type Turn = Base & {turn:{data:{get:(key:string)=>unknown}}}
-type Host = {
+export type Host = {
   slots:{inject:(name:string,cb:()=>unknown)=>unknown;register:(spec:object,view:unknown)=>()=>void}
   configForms:{developerTools:{enabled:unknown}}
   inject?:(keys:string[],cb:(ctx:Host)=>unknown)=>unknown
@@ -85,8 +86,19 @@ function createOwnership() {
 
 function codeKey(code:string) {
   try {
-    const spec=JSON.parse(code)
+    let spec=JSON.parse(code)
     if (!spec || typeof spec!=='object') return null
+    // Compare a repeated Markdown plot with the normalized tool result, including slider defaults.
+    if (['plot','sine','damping','binary-search'].includes(spec.type)) {
+      const result=validateWidget(spec)
+      if (!result.ok) return null
+      spec=result.widget
+    }
+    if (spec.type==='mindmap' || (spec.type==='graph' && spec.layout?.kind==='mindmap')) {
+      const result=validateGraphInput(spec)
+      if (!result.ok) return null
+      spec=result.spec
+    }
     delete spec.title
     return JSON.stringify(spec,(_,v)=>v && typeof v==='object' && !Array.isArray(v)
       ? Object.fromEntries(Object.keys(v).sort().map(key=>[key,v[key]])) : v)

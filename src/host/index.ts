@@ -1,12 +1,24 @@
 /** 在系统提示中保留交付和选型规则，完整协议及可运行示例由 widget skill 提供。 */
-import { choice, missingVisual, textOnly, renderTool, type Mode } from './visual.ts'
-import { TOOL, receipt } from '../shared/render.ts'
+import { choice, missingVisual, textOnly, createRenderTool, canEndWithCard, type Mode, type RenderContext } from './visual.ts'
+import { TOOL, receipt, type Card } from '../shared/render.ts'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { Context } from '@deepseek-ai/cordis'
 import { buildCorrection, planRepair } from './repair.ts'
+
+// These services are injected by DSH. The offline plugin has no runtime
+// dependency on the host's full workspace or its augmented Cordis types.
+type Context = {
+  inject(keys:['tools'], fn:(scope:{tools:{register(tool:ReturnType<typeof createRenderTool>):void}})=>void):unknown
+  inject(keys:['skills'], fn:(scope:{skills:{registerProvider(make:typeof widgetSkillProvider):void}})=>void):unknown
+  systemPrompt: {
+    section(spec:{name:string;order:number;text:string}):void
+    getSectionOrder(key:string):number
+  }
+  logger?: {warn?:(message:string)=>void}
+  on?:(event:string,handler:(...args:never[])=>void)=>unknown
+}
 
 export const inject = ['systemPrompt']
 
@@ -25,12 +37,12 @@ export const Config = z?.object({
 
 export const SECTION_TEXT = `## widget 对话内交互图形
 
-优先遵守用户要求。只要文字、源码、文件时不附加组件。闲聊、简单查值、翻译、改写和普通列表直接用文字。缺少必要数据先询问，不编造。出图时优先使用可用的声明式出图工具，不重复交付。若工具不可用或需要自定义图形，先加载 widget 技能，再直接输出完整围栏和一句操作提示。单纯交付对话内图形时，不查源码、不读写文件、不运行 shell。
+优先遵守用户要求。只要文字、源码、文件时不附加组件。闲聊、口算、简单查值、翻译、改写和普通列表直接用文字。缺少必要数据先询问，不编造。解释题先回答再交付图。用曲线回答具体数值或差额时，先用 widget_render 指定 at 获取读数，再依据读数写正文。优先用声明式工具 widget_render，不重复交付。若工具不可用或需要自定义图形，先加载 widget 技能，再直接输出完整围栏和一句操作提示。单纯交付对话内图形时，不查源码、不读写文件、不运行 shell。
 
 以下为围栏备选写法。
-- 三维用 \`widget-3d 短标题\`。优先交给内置前端。日地月公转写 {"preset":"solar"}，三叶结写 {"preset":"knot"}，组合几何体写 objects 和可选 links，复杂造型用内联脚本 DSH3D.show(model) 或 DSH3D.show(model,t=>{...})。需要额外控件或特殊交互时才自建 Three.js 页面。具体字段见技能。
+- 三维用 \`widget-3d 短标题\`。日地月和四季用 solar，正方体截面用 cube-section，三叶结用 knot。组合几何体写 objects 和可选 links，复杂造型用内联脚本 DSH3D.show(model) 或 DSH3D.show(model,t=>{...})。需要额外控件或特殊交互时才自建 Three.js 页面。
 - 动画、密集网格或自定义工具用 \`widget-html 短标题\`。自包含 HTML 与内联脚本，进入视口自动预览，不加启动页。预览默认随对话滚动，避免内部滚动和拦截滚轮。
-- 普通图用 \`widget\` 和单个 JSON 对象。思维导图用 graph 的 mindmap 布局，内置折叠和逐支讲解。连续单函数用 plot，多分支或带间断的曲线按定义域分段绘制。交付前核对参数边界、图文一致性和控件行为。`
+- 普通图用 \`widget\` 和单个 JSON 对象。连续函数或两条曲线对比用 plot，自由振动用 damping，二分查找用 binary-search。思维导图直接用 mindmap 的 root 和 branches，多层树用 graph 的 mindmap 布局。分段函数按定义域分段绘制。只描述控件实际支持的操作。`
 
 const SKILL_NAME = 'widget'
 const SKILL_PROVIDER = 'dsh-widget'
@@ -109,15 +121,10 @@ function widgetSkillProvider() {
 
 export function apply(ctx: Context, config?: {visualMode?:Mode}): void {
   const mode = config?.visualMode === 'explicit' || config?.visualMode === 'auto' ? config.visualMode : 'visual'
-  ctx.inject(['tools'], (scope: Context) => {
-    const tools = (scope as unknown as {tools:{register(tool:typeof renderTool):void}}).tools
-    tools.register(renderTool)
-  })
+  const renderTool = createRenderTool(installTurnTracking(ctx))
+  ctx.inject(['tools'], scope=>{scope.tools.register(renderTool)})
   // skill：模型画图前用 skill 工具加载 `widget`，拿到完整协议与视觉规范
-  ctx.inject(['skills'], (scope: Context) => {
-    const skills = (scope as unknown as { skills: { registerProvider(p: unknown): void } }).skills
-    skills.registerProvider(() => widgetSkillProvider())
-  })
+  ctx.inject(['skills'], scope=>{scope.skills.registerProvider(widgetSkillProvider)})
 
   ctx.systemPrompt.section({
     name: 'widget:protocol',
@@ -125,7 +132,6 @@ export function apply(ctx: Context, config?: {visualMode?:Mode}): void {
     text: SECTION_TEXT + '\n\n' + choice[mode],
   })
 
-  installFenceRepair(ctx)
 }
 
 
@@ -153,11 +159,9 @@ function textOfContent(content: unknown): string {
   }).join('')
 }
 
-/**
- * 在 `agent/turn-stopping` 边界检查本回合的 widget 围栏：
- * 校验失败就把诊断 steer 回同一回合，让模型在用户看到坏卡之前修好。
- */
-function installFenceRepair(ctx: Context): void {
+// DSH records assistant/message and tool/call before dispatch. A finish request
+// can only use visible text from that exact session and pending call.
+function installTurnTracking(ctx: Context): (exec:RenderContext,card:Card)=>boolean {
   const states = new Map<string, RepairState>()
   const stateOf = (id: string): RepairState => {
     const found = states.get(id)
@@ -167,8 +171,8 @@ function installFenceRepair(ctx: Context): void {
     return created
   }
 
-  const on = (ctx as unknown as { on?: (event: string, handler: (...args: never[]) => void) => unknown }).on
-  if (typeof on !== 'function') return
+  const on = ctx.on
+  if (typeof on !== 'function') return () => false
 
   // 累积本回合的助手正文（围栏只从正文读，思考块里的草稿不算交付）
   on.call(ctx, 'session/event', (session: { id: unknown; header?: { parentSession?: unknown } }, event: { type: string; data?: unknown }) => {
@@ -193,7 +197,9 @@ function installFenceRepair(ctx: Context): void {
         message?:{source?:{callId?:string};isError?:boolean;content?:unknown}; meta?:unknown
       } | undefined
       if (event.type === 'user/message' && data?.source?.kind === 'user') {
-        stateOf(id).request = textOfContent(data.content)
+        const state = stateOf(id)
+        state.request = textOfContent(data.content)
+        state.text = ''
       }
       if (event.type === 'tool/call' && data?.name === TOOL && data.callId) {
         stateOf(id).calls.set(data.callId,(data.arguments ?? '').slice(0,16001))
@@ -243,9 +249,10 @@ function installFenceRepair(ctx: Context): void {
       state.correctionsThisTurn = state.correctionsThisTurn + 1
 
       const version = agent.session.header?.version ?? 4
+      // Leave diagnostics in the host’s collapsed context row without a visible notice summary.
       const source = version >= 4
-        ? { kind: `plugin:${REPAIR_PLUGIN}`, form: 'notice', summary: 'widget fence repair requested' }
-        : { kind: 'plugin', plugin: REPAIR_PLUGIN, form: 'notice', summary: 'widget fence repair requested' }
+        ? { kind: `plugin:${REPAIR_PLUGIN}` }
+        : { kind: 'plugin', plugin: REPAIR_PLUGIN }
       const message = Object.freeze({
         id: randomUUID(),
         role: 'user',
@@ -257,4 +264,11 @@ function installFenceRepair(ctx: Context): void {
       ctx.logger?.warn?.(`dsh-widget: fence repair steering failed (${error instanceof Error ? error.message : String(error)})`)
     }
   })
+
+  return ({agent,callId},card) => {
+    const id = agent?.session?.id
+    if (id == null || !callId) return false
+    const state = states.get(String(id))
+    return !!state?.calls.has(callId) && canEndWithCard(state.request,state.text,card)
+  }
 }
