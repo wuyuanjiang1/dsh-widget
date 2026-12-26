@@ -1,6 +1,7 @@
-import React, { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
+import React, { useLayoutEffect, useRef, type CSSProperties } from 'react'
 import type { GraphSpec, Topic } from '../shared/graph.ts'
 import { mindMapCss } from './mind-map-css.ts'
+import { useSelection } from './use-selection.ts'
 
 const colors = ['#2563eb', '#089477', '#8b5acc', '#db7125', '#cf4877', '#1285ac']
 const label = (topic: Topic) => topic.label?.trim() || topic.id
@@ -53,12 +54,12 @@ export function MindMap({ root, spec }: { root: Topic; spec: GraphSpec }) {
   const branches = root.children
   const split = splitBranches(branches)
   const overview = branches.filter(b => b.children.length).map(n => n.id)
-  const [closed, setClosed] = useState(() => new Set(
+  const [closed, setClosed] = useSelection<string[]>('closed', () => (
     spec.nodes.length > 25 ? overview : branches.flatMap(n => n.children.filter(c => c.children.length).map(c => c.id))
   ))
-  const [guide, setGuide] = useState<{ step: number; closed: Set<string> } | null>(null)
+  const [guide, setGuide] = useSelection<{ step: number; closed: string[] } | null>('guide', null)
   const current = guide && branches[guide.step]
-  const present = (step: number) => setGuide({ step, closed: new Set() })
+  const present = (step: number) => setGuide({ step, closed: [] })
   const guideButton = useRef<HTMLButtonElement>(null)
   const step = guide?.step ?? 0
   const lines: React.ReactNode[] = []
@@ -90,14 +91,14 @@ export function MindMap({ root, spec }: { root: Topic; spec: GraphSpec }) {
     const side = index < split ? 'left' : 'right'
     const color = colors[index % colors.length]!
     const focused = current === branches[index]
-    const open = guide ? focused && !guide.closed.has(n.id) : !closed.has(n.id)
+    const open = guide ? focused && !guide.closed.includes(n.id) : !closed.includes(n.id)
     const toggle = () => {
       if (guide && !focused) { present(index); return }
-      const next = new Set(guide?.closed ?? closed)
+      const next = new Set(guide ? guide.closed : closed)
       if (open) next.add(n.id)
       else next.delete(n.id)
-      if (guide) setGuide({ step, closed: next })
-      else setClosed(next)
+      if (guide) setGuide({ step, closed: [...next] })
+      else setClosed([...next])
     }
     lines.push(<path key={n.id} data-from={parent.id} data-to={n.id} data-side={side}
       data-depth={depth} stroke={color} strokeWidth={depth === 1 ? 2.4 : 1.5}
@@ -132,8 +133,8 @@ export function MindMap({ root, spec }: { root: Topic; spec: GraphSpec }) {
           <span aria-live="polite">{step + 1} / {branches.length} · {label(current!)}</span>
           <button type="button" aria-label="下一分支" disabled={step === branches.length-1} onClick={() => present(step+1)}>›</button>
         </>}
-        {!guide && overview.length > 0 && <button type="button" onClick={() => setClosed(new Set(closed.size ? [] : overview))}>
-          {closed.size ? '全部展开' : '收起分支'}</button>}
+        {!guide && overview.length > 0 && <button type="button" onClick={() => setClosed(closed.length ? [] : [...overview])}>
+          {closed.length ? '全部展开' : '收起分支'}</button>}
         {branches.length > 1 && <button ref={guideButton} type="button"
           title={guide ? '左右方向键切换，Esc 结束' : '按顺序聚焦每个一级分支'}
           onClick={() => guide ? setGuide(null) : present(0)}>{guide ? '结束讲解' : '逐支讲解'}</button>}

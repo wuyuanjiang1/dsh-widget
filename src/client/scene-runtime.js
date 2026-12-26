@@ -1,4 +1,5 @@
 // Bundled as a separate inline script inside the existing opaque-origin 3D iframe.
+import {octahedron,cubeTetrahedron,squareOverlap} from './geometry-lessons.js'
 import {cubeSection} from './cube-section.js'
 
 const T = window.THREE
@@ -108,6 +109,7 @@ function solar() {
     function daylight(latitude) {
       const row=el(info,'div','','d3-hours')
       const label=el(row,'span')
+      label.setAttribute('data-widget-label',latitude)
       const track=el(row,'div','','d3-hours-track')
       track.setAttribute('aria-hidden','true')
       const fill=el(track,'div')
@@ -233,6 +235,7 @@ function mount(options) {
     item.append(name)
   }
   const days = orbits && el(labels,'output')
+  if (days) days.setAttribute('data-widget-label','公转时间')
   const bar = document.createElement('div')
   bar.className='d3-controls'
   const action = (name,fn) => {
@@ -269,8 +272,11 @@ function mount(options) {
     }
   })
   centered.position.copy(center).negate()
-  const eye = (orbits ? new T.Vector3(0,.86,1) : new T.Vector3(.4,.28,1)).normalize()
-  camera.position.copy(eye).multiplyScalar(radius*3.65)
+  const eye = new T.Vector3(...(options.eye ?? (orbits ? [0,.86,1] : [.4,.28,1]))).normalize()
+  // An animated custom model may open up beyond its first pose. Reserve
+  // headroom once, without sampling user callbacks or refitting each frame.
+  const extent = options.extent ?? (animate && !orbits ? radius * 4/3 : radius)
+  camera.position.copy(eye).multiplyScalar(extent*3.65)
   camera.near=radius*.02
   camera.far=radius*40
   controls.update()
@@ -312,6 +318,7 @@ function mount(options) {
   speed.value='1'
   speed.onchange=()=>{last=null}
   const toggle=action(orbits?'轨道':cubeFrame?'外框':'线框',()=>switchMode(toggle.getAttribute('aria-pressed')!=='true'))
+  toggle.setAttribute('data-widget-label',toggle.textContent)
   function switchMode(active) {
     toggle.setAttribute('aria-pressed',String(active))
     if (orbits) for (const track of orbits) track.visible=active
@@ -332,7 +339,12 @@ function mount(options) {
   smaller.setAttribute('aria-label','缩小视图')
   const larger=action('+',()=>setZoom(zoom+.25))
   larger.setAttribute('aria-label','放大视图')
-  const resetLesson=setup?.({host,el,draw,seek:t=>{
+  function view(direction) {
+    camera.position.fromArray(direction).setLength(extent*3.65)
+    controls.update()
+    draw()
+  }
+  const resetLesson=setup?.({host,el,draw,view,seek:t=>{
     elapsed=t
     playback(false)
     pose()
@@ -360,8 +372,12 @@ function mount(options) {
 
 window.DSH3D = {
   render(spec) {
-    mount(spec.preset==='solar' ? solar() : spec.preset==='knot' ? knot() :
-      spec.preset==='cube-section' ? cubeSection(T) : assemble(spec))
+    const presets=new Map([
+      ['solar',solar], ['knot',knot], ['cube-section',cubeSection],
+      ['octahedron',octahedron], ['cube-tetrahedron',cubeTetrahedron], ['square-overlap',squareOverlap],
+    ])
+    const preset=presets.get(spec.preset)
+    mount(preset ? preset(T) : assemble(spec))
   },
   show(model, animate) {
     if (!model?.isObject3D) throw Error('DSH3D.show 需要 THREE.Group 或 Mesh')

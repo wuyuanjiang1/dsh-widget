@@ -6,6 +6,7 @@ import * as THREE from 'three'
 import { parseScene } from '../src/shared/scene.ts'
 import { planRepair,buildCorrection } from '../src/host/repair.ts'
 import { demoDocument } from '../src/client/demo.tsx'
+import { overlap } from '../src/client/geometry-lessons.js'
 import { sectionPolygon } from '../src/client/cube-section.js'
 
 const fence = (s:string) => '```widget-3d 结构图\n'+s+'\n```'
@@ -33,11 +34,27 @@ assert.equal(parseScene('{"objects":[{"shape":"box","size":[1,2,3],"rotation":[0
 // input adapter and browser clock so tests also run on machines without WebGL.
 const runtime=buildSync({entryPoints:['src/client/scene-runtime.js'],bundle:true,format:'iife',target:'es2022',write:false})
 Object.assign(globalThis,{__WIDGET_THREE__:'',__WIDGET_SCENE__:runtime.outputFiles[0].text})
+// A standalone model may name its top vertex after a read-only Window property.
+{
+  const code='<script>const top = new THREE.Mesh(new THREE.BoxGeometry()); DSH3D.show(top) // end\n</script>'
+  const example=simulate(code)
+  assert.equal(example.doc.querySelector('[role=alert]'),null)
+  assert.ok(example.scene())
+  assert.equal(example.doc.defaultView!.top,example.doc.defaultView)
+  example.close()
+  for(const html of [
+    '<p>Model</p>'+code,
+    '<script>const g = {}</script><script>DSH3D.show(g)</script>',
+    '<script type="module">DSH3D.show(g)</script>',
+    '<script>const g = 42</script>',
+  ]) assert.ok(demoDocument(html,true).endsWith(html))
+  assert.ok(demoDocument(code,false).endsWith(code))
+}
 const skill = readFileSync('SKILL.md','utf8')
 const examples = [...skill.matchAll(/^```widget-3d .+\n([\s\S]+?)\n```$/gm)].map(m=>m[1]!)
 const modes = new Set<string>()
 function simulate(code:string,webgl=true) {
-  let scene:THREE.Scene
+  let scene:THREE.Scene, camera:THREE.Camera
   const frames = new Map<number,FrameRequestCallback>()
   let next=0
   const dom = new JSDOM(demoDocument(code,true),{runScripts:'dangerously',beforeParse(w){
@@ -49,7 +66,7 @@ function simulate(code:string,webgl=true) {
     Object.assign(w,{ResizeObserver:class {observe(){}},THREE:{...THREE,
       WebGLRenderer:class {
         setPixelRatio(){} setSize(){}
-        render(s:THREE.Scene,c:THREE.Camera){scene=s;s.updateMatrixWorld();assert.ok(c.position.length()>0)}
+        render(s:THREE.Scene,c:THREE.Camera){scene=s;camera=c;s.updateMatrixWorld();assert.ok(c.position.length()>0)}
       },
       OrbitControls:class { update(){} saveState(){} reset(){} addEventListener(){} },
     }})
@@ -66,8 +83,140 @@ function simulate(code:string,webgl=true) {
     frames.clear()
     for (const fn of pending) fn(t)
   }
-  return {doc,click,advance,frames,scene:()=>scene!,close:()=>dom.window.close()}
+  return {doc,click,advance,frames,scene:()=>scene!,camera:()=>camera!,close:()=>dom.window.close()}
 }
+// Two halves start together and move apart. Fit their tips without
+// pre-running the model callback or changing zoom on each tick.
+{
+  const code=`<script>
+    const g=new THREE.Group()
+    const top=new THREE.Mesh(new THREE.SphereGeometry(.04))
+    const bottom=top.clone()
+    g.add(top,bottom)
+    DSH3D.show(g,t=>{
+      const height=t>0?1.4:1
+      top.position.y=height
+      bottom.position.y=-height
+      document.body.dataset.ticks=String(1+Number(document.body.dataset.ticks||0))
+    })
+  </script>`
+  const example=simulate(code)
+  assert.equal(example.doc.body.dataset.ticks,'1')
+  const eye=example.camera().position.clone()
+  example.advance(0)
+  example.advance(100)
+  assert.equal(example.doc.body.dataset.ticks,'3')
+  const camera=example.camera()
+  assert.ok(eye.equals(camera.position))
+  camera.lookAt(0,0,0)
+  camera.updateMatrixWorld()
+  for(const y of [-1.44,1.44]){
+    const tip=new THREE.Vector3(0,y,0).project(camera)
+    assert.ok(Math.abs(tip.x)<1 && Math.abs(tip.y)<1,'expanded tips inside frame')
+  }
+  example.close()
+}
+
+// Compare every slider value against the independent formula for four
+// triangular corners cut off an axis-aligned square of side 2.
+{
+  const example=simulate('{"preset":"square-overlap"}')
+  const {doc,scene,click,advance}=example
+  const slider=doc.querySelector('input')!
+  const planes:THREE.Mesh[]=[]
+  scene().traverse(o=>{if(o instanceof THREE.Mesh)planes.push(o)})
+  const rotating=planes[1], shared=planes[2]
+  for(let i=0;i<=180;i++) {
+    const deg=i/2, a=deg*Math.PI/180
+    const c=Math.cos(a), s=Math.sin(a)
+    slider.value=String(deg)
+    slider.dispatchEvent(new doc.defaultView!.Event('input'))
+    const {points,ratio}=overlap(a)
+    const expected=i===0||i===180?1:1-(s+c-1)**2/(2*c*s)
+    assert.ok(Math.abs(ratio-expected)<1e-12)
+    assert.equal(points.length,expected===1 ? 4 : 8)
+    assert.equal(rotating.rotation.z,a)
+    assert.equal(shared.geometry.drawRange.count,(points.length-2)*3)
+    assert.equal(doc.querySelector('output')!.value,deg+'°')
+    assert.ok(doc.querySelector('strong')!.textContent!.includes((expected*100).toFixed(2)+'%'))
+    const positions=shared.geometry.getAttribute('position')
+    points.forEach(([x,y],j)=>{
+      assert.ok(Math.hypot(x-positions.getX(j),y-positions.getY(j))<1e-6)
+      const limits=[Math.abs(x),Math.abs(y),Math.abs(c*x+s*y),Math.abs(-s*x+c*y)]
+      assert.ok(Math.max(...limits)<=1+1e-10)
+      assert.ok(limits.filter(v=>Math.abs(v-1)<1e-10).length>=2)
+    })
+  }
+  click('45°')
+  assert.equal(doc.querySelector('strong')!.textContent,'重叠 82.84% · 8 边形')
+  click('正上方')
+  const eye=example.camera().position.clone()
+  click('斜着看')
+  assert.ok(!example.camera().position.equals(eye))
+  click('继续')
+  advance(0); advance(100)
+  assert.ok(slider.valueAsNumber>45)
+  click('复位')
+  assert.equal(slider.value,'0')
+  assert.equal(rotating.rotation.z,0)
+  example.close()
+}
+{
+  const example=simulate('{"preset":"octahedron"}')
+  const {doc,scene,click}=example
+  const halves:THREE.Mesh[]=[]
+  scene().traverse(o=>{if(o instanceof THREE.Mesh && o.geometry.index?.count===12)halves.push(o)})
+  assert.equal(halves.length,2)
+  const vertices=new Set(),edges=new Set()
+  for(const {geometry} of halves) {
+    const pts=geometry.getAttribute('position')
+    const indices=geometry.index!.array
+    for(let i=0;i<indices.length;i++) {
+      const a=new THREE.Vector3().fromBufferAttribute(pts,indices[i])
+      const b=new THREE.Vector3().fromBufferAttribute(pts,indices[i%3===2?i-2:i+1])
+      assert.equal(a.distanceToSquared(b),2)
+      vertices.add(a.toArray().join(','))
+      edges.add([a.toArray().join(','),b.toArray().join(',')].sort().join('/'))
+    }
+  }
+  assert.equal(vertices.size,6)
+  assert.equal(edges.size,12)
+  click('拆开')
+  assert.equal(doc.querySelector('input')!.value,'100')
+  const camera=example.camera() as THREE.PerspectiveCamera
+  camera.lookAt(0,0,0)
+  camera.updateMatrixWorld()
+  for(const half of halves) {
+    assert.equal(Math.abs(half.parent!.position.y),.52)
+    const pts=half.geometry.getAttribute('position')
+    for(let i=0;i<pts.count;i++) {
+      const p=new THREE.Vector3().fromBufferAttribute(pts,i).applyMatrix4(half.matrixWorld).project(camera)
+      assert.ok(Math.abs(p.x)<1 && Math.abs(p.y)<1)
+    }
+  }
+  click('复位')
+  assert.equal(doc.querySelector('input')!.value,'0')
+  assert.ok(halves.every(o=>o.parent!.position.y===0))
+  example.close()
+}
+{
+  const example=simulate('{"preset":"cube-tetrahedron"}')
+  const points:THREE.Vector3[]=[]
+  example.scene().traverse(o=>{
+    if(o instanceof THREE.Mesh && o.geometry.index?.count===12) {
+      const pos=o.geometry.getAttribute('position')
+      for(let i=0;i<pos.count;i++)points.push(new THREE.Vector3().fromBufferAttribute(pos,i))
+    }
+  })
+  assert.equal(points.length,4)
+  for(const [i,p] of points.entries()) {
+    assert.equal(p.x*p.y*p.z,1)
+    for(const q of points.slice(i+1)) assert.equal(p.distanceToSquared(q),8)
+  }
+  example.click('外框')
+  example.close()
+}
+
 for(const code of examples) {
   assert.deepEqual(planRepair(fence(code),new Set()),[])
   const parsed=parseScene(code)

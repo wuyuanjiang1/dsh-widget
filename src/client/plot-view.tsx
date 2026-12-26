@@ -2,6 +2,7 @@ import React, { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import { compileExpr, plotNumber as fmt, plotValue as display, type Plot, type Damping } from '../shared/protocol.ts'
 import { jsExprToTex } from '../shared/tex.ts'
 import { MathView } from './math-view.tsx'
+import { useSelection } from './use-selection.ts'
 
 type Curve = (x:number)=>number|null
 type ChartProps = Pick<Plot,'xMin'|'xMax'|'yMin'|'yMax'|'at'|'height'|'label'|'compareLabel'> & {
@@ -68,9 +69,21 @@ function linePath(points:(number|null)[], low:number,high:number, left:number,ri
   return path
 }
 
+// Suppress round-off such as sin(2π) relative to the curve's own scale,
+// without erasing genuinely small signals. The draft uses the same rule.
+function zero(v:number|null,scale=0) {
+  return sensible(v) && Math.abs(v)<Number.EPSILON*16*Math.min(1,scale) ? 0 : v
+}
+export function fixedReading(main:Curve,x:number,min:number,max:number) {
+  const value=main(x)
+  if (value===null || value===0 || Math.abs(value)>=Number.EPSILON*16) return value
+  const data=sample({main,xMin:min,xMax:max,description:''})
+  return zero(value,data?.mainScale)
+}
+
 function Chart(props:ChartProps) {
   const {main,reference,xMin,xMax,yMin,yMax,at=xMax,label='y',compareLabel='对照',xLabel='x'}=props
-  const [pinned,setPinned]=useState(at)
+  const [pinned,setPinned]=useSelection('at',at)
   const [hover,setHover]=useState<number|null>(null)
   const pos=hover??pinned
   const [fit,setFit]=useState(false)
@@ -96,9 +109,6 @@ function Chart(props:ChartProps) {
   const paths=useMemo(()=>data && [data.points,data.other].map(p=>linePath(p,low,high,left,right,top,bottom)),[data,low,high,left,right,bottom])
   const sx=(x:number)=>left+(x-xMin)/(xMax-xMin)*(right-left)
   const sy=(y:number)=>bottom-(y-low)/(high-low)*(bottom-top)
-  // Suppress round-off such as sin(2π) = −2.45e−16, relative to the curve's
-  // own scale so genuinely small signals retain their exponent.
-  const zero=(v:number|null,scale=0)=>sensible(v) && Math.abs(v)<Number.EPSILON*16*Math.min(1,scale) ? 0 : v
   const value=zero(main(pos),data?.mainScale), second=zero(reference?.(pos)??null,data?.otherScale)
   const difference=sensible(value) && sensible(second)?Math.abs(value-second):null
   function point(e:PointerEvent<SVGSVGElement>,pin:boolean) {
@@ -159,7 +169,7 @@ function Chart(props:ChartProps) {
 export function PlotView({spec}:{spec:Plot}) {
   const {params=[],compare,expr}=spec
   const initial=useMemo(()=>Object.fromEntries(params.map(p=>[p.name,p.value])),[spec])
-  const [values,setValues]=useState<Record<string,number>>(initial)
+  const [values,setValues]=useSelection<Record<string,number>>('params',initial)
   const changed=params.some(p=>values[p.name]!==p.value)
   const [fn,other]=useMemo(()=>{
     const names=params.map(p=>p.name)
@@ -201,11 +211,13 @@ export function displacement(z:number,t:number) {
   return ((z+r)*Math.exp((-z+r)*t)-(z-r)*Math.exp((-z-r)*t))/(2*r)
 }
 
+export const dampingMode=(z:number)=>z===0?'无阻尼':z<1?'欠阻尼':z===1?'临界阻尼':'过阻尼'
+
 export function DampingView({spec}:{spec:Damping}) {
-  const [z,setZ]=useState(spec.ratio)
+  const [z,setZ]=useSelection('ratio',spec.ratio)
   const main=useMemo(()=>(t:number)=>displacement(z,t),[z])
   const critical=useMemo(()=>(t:number)=>displacement(1,t),[])
-  const mode=z===0?'无阻尼':z<1?'欠阻尼':z===1?'临界阻尼':'过阻尼'
+  const mode=dampingMode(z)
   return <div className="wt-root wt-chart">
     <div className="wt-title">{spec.title || '阻尼对自由振动的影响'}</div>
     <div className="wt-sub">从静止释放，初始位移为 1。横轴为归一化时间 τ = ω₀t。</div>

@@ -106,7 +106,13 @@ const pageHidden = async (hidden:boolean) => act(async()=>{
   document.dispatchEvent(new w.Event('visibilitychange'))
 })
 await render(true,true)
-assert.equal(document.querySelector('main')!.textContent,'raw')
+assert.equal(document.querySelector('main [role=status]')!.textContent,'正在生成交互演示…')
+assert.equal(document.querySelector('main iframe,main pre'),null)
+await render(true,true,'<script>incomplete'.repeat(8100),'widget-3d')
+assert.equal(document.querySelector('main')!.textContent,'正在生成三维演示…')
+assert.equal(document.querySelector('main iframe,main pre'),null)
+await render(true,false,'a'.repeat(128001))
+assert.equal(document.querySelector('main details')!.hasAttribute('open'),false)
 assert.equal(observing,false)
 await render(false)
 assert.equal(frame(),null)
@@ -206,6 +212,102 @@ await tick()
 assert.equal(stageHeight(),480)
 assert.equal(stage.hasAttribute('data-wtd-fit'),false)
 layout.window.close()
+
+// A legacy HTML page has no stage annotation. Only the large responsive SVG
+// may shrink. The dial, controls, playback and current angle stay intact.
+{
+  const demo=new JSDOM(original.srcdoc,{runScripts:'dangerously',pretendToBeVisual:true})
+  const d=demo.window
+  d.document.body.innerHTML='<div><svg viewBox="0 0 360 384"></svg></div><svg viewBox="0 0 32 32"></svg><input type="range" max="720" value="609">'
+  const [graphic,dial]=[...d.document.querySelectorAll('svg')]
+  const drawing=()=>parseFloat(graphic!.style.getPropertyValue('--wtd-stage-height'))||780
+  graphic!.getBoundingClientRect=()=>new d.DOMRect(0,0,700,drawing())
+  dial!.getBoundingClientRect=()=>new d.DOMRect(0,0,128,128)
+  d.document.body.getBoundingClientRect=()=>new d.DOMRect(0,0,1024,224+drawing())
+  const heights:number[]=[]
+  d.postMessage=((data:any)=>heights.push(data.height)) as any
+  await new Promise(resolve=>d.addEventListener('load',resolve,{once:true}))
+  const size=async(limit:number)=>{
+    d.dispatchEvent(new d.MessageEvent('message',{source:d.parent,data:{type:'widget:visibility',visible:true,limit}}))
+    await new Promise(resolve=>d.requestAnimationFrame(resolve))
+  }
+  await size(707)
+  assert.equal(drawing(),483)
+  assert.equal(heights.at(-1),707)
+  assert.ok(!dial!.hasAttribute('data-wtd-fit'))
+  await size(574)
+  assert.equal(drawing(),350)
+  await size(0)
+  assert.equal(drawing(),780)
+  assert.equal(heights.at(-1),1004)
+  assert.equal(d.document.querySelector('input')!.value,'609')
+  d.close()
+}
+// A tall drawing plus a second clickable graph must not force all controls
+// down to thumbnail scale. Model natural, paired and rejected grid geometry.
+{
+  const demo=new JSDOM(original.srcdoc,{runScripts:'dangerously',pretendToBeVisual:true})
+  const d=demo.window
+  d.document.body.innerHTML=`<main>
+    <div style="display:flex"><button>播放</button></div>
+    <div style="display:flex"><button>第一步</button></div>
+    <div style="display:grid"><div><svg viewBox="0 0 320 400"><text>一行图注</text></svg></div>
+      <aside><div>A</div><div>B</div><div>C</div><div>D</div></aside></div>
+    <section><svg viewBox="0 0 400 100"></svg><input type="range" max="720" value="594"></section>
+  </main>`
+  const wrap=d.document.querySelector('main')!, side=d.document.querySelector('aside')!
+  const [figure,chart]=[...d.document.querySelectorAll('svg')]
+  const control=d.document.querySelector('input')!
+  const mode=()=>wrap.getAttribute('data-wtd-panels')
+  const dims=(w:number,h:number,y=0)=>new d.DOMRect(0,y,w,h)
+  Object.defineProperty(d,'innerWidth',{value:1252})
+  Object.defineProperty(wrap,'clientWidth',{value:1252})
+  let overflow=false, improved=true
+  Object.defineProperty(side,'scrollWidth',{get:()=>mode() && overflow ? 820 : 0})
+  const total=()=>mode() && improved ? mode()==='wide'?350:636:1382
+  d.document.body.getBoundingClientRect=()=>dims(1252,total())
+  figure!.getBoundingClientRect=()=>mode()?dims(448,560,52):dims(656,820,88)
+  figure!.parentElement!.getBoundingClientRect=figure!.getBoundingClientRect
+  side.getBoundingClientRect=()=>dims(768,222,52)
+  chart!.getBoundingClientRect=()=>mode()?dims(744,186,320):dims(1200,300,960)
+  chart!.parentElement!.getBoundingClientRect=()=>dims(770,324,300)
+  const reports:{height:number,panels:boolean}[]=[]
+  d.postMessage=((data:any)=>reports.push(data)) as any
+  await new Promise(resolve=>d.addEventListener('load',resolve,{once:true}))
+  const size=async(limit:number)=>{
+    d.dispatchEvent(new d.MessageEvent('message',{source:d.parent,data:{type:'widget:visibility',visible:true,limit}}))
+    await new Promise(resolve=>d.requestAnimationFrame(resolve))
+  }
+  await size(644)
+  assert.equal(mode(),'paired')
+  assert.equal(reports.at(-1)!.height,636)
+  assert.equal(reports.at(-1)!.panels,true)
+  assert.ok(!chart!.hasAttribute('data-wtd-fit'),'no letterboxing on pointer targets')
+  await size(384)
+  assert.equal(mode(),'wide')
+  await size(0)
+  assert.equal(mode(),null)
+  assert.equal(wrap.style.getPropertyValue('--wtd-figure'),'')
+  assert.equal(wrap.style.getPropertyValue('--wtd-chart'),'')
+  assert.equal(reports.at(-1)!.height,1382)
+  overflow=true
+  await size(644)
+  assert.equal(mode(),null,'reject horizontal overflow')
+  overflow=false
+  improved=false
+  await size(640)
+  assert.equal(mode(),null,'reject layout with no savings')
+  improved=true
+  side.append(d.document.createElement('button'))
+  await size(630)
+  assert.equal(mode(),null,'preserve control panels')
+  side.lastElementChild!.remove()
+  await size(644)
+  assert.equal(mode(),'paired')
+  assert.equal(control,d.document.querySelector('input'))
+  assert.equal(control.value,'594')
+  d.close()
+}
 const shell = document.querySelector('.wtd')!
 const matches = shell.matches.bind(shell)
 let popover = false
@@ -219,7 +321,7 @@ assert.equal(height(),'')
 report(910)
 assert.equal(height(),'910px')
 report(100000)
-assert.equal(height(),'1600px')
+assert.equal(height(),'4096px')
 report(360)
 assert.equal(height(),'360px')
 popover = true

@@ -1,4 +1,5 @@
-import React, { useState } from 'react'
+import React from 'react'
+import { useSelection } from './use-selection.ts'
 import type { BinarySearch } from '../shared/protocol.ts'
 
 // Keep the diagram, comparison count and explanation on one trace. Intervals
@@ -16,24 +17,32 @@ export function traceSearch(values:number[],target:number) {
   return steps
 }
 
-export function SearchView({spec}:{spec:BinarySearch}) {
-  const {values}=spec
-  const [target,setTarget]=useState(spec.target)
-  const [step,setStep]=useState(0)
+// Keep the last comparison visible on a miss, but do not count eliminated
+// entries as candidates or invent one more comparison for the empty range.
+export function searchReading(values:number[],target:number,step:number) {
   const steps=traceSearch(values,target)
   const {left,mid,right}=steps[step]
   const probe=values[mid]
   const found=probe===target
   const last=step===steps.length-1
-  const retained=(i:number)=>probe<target?i>mid:i<mid
   const next=steps[step+1]
   const rest=next?next.right-next.left+1:0
+  const candidates=last && !found ? 0 : right-left+1
+  return {left,mid,right,probe,found,last,rest,candidates}
+}
+
+export function SearchView({spec}:{spec:BinarySearch}) {
+  const {values}=spec
+  const [target,setTarget]=useSelection('target',spec.target)
+  const [step,setStep]=useSelection('step',0)
+  const {left,mid,right,probe,found,last,rest,candidates}=searchReading(values,target,step)
+  const retained=(i:number)=>probe<target?i>mid:i<mid
   const change=(value:number)=>{setTarget(value);setStep(0)}
   return <div className="wt-root wt-search">
     <div className="wt-title">{spec.title||'二分查找'}</div>
     <div className="wt-search-head">
       <span>查找 <strong>{target}</strong></span>
-      <span>候选 <strong>{right-left+1}</strong> / {values.length}</span>
+      <span>候选 <strong>{candidates}</strong> / {values.length}</span>
       <span>第 <strong>{step+1}</strong> 次比较</span>
     </div>
     <div className="wt-array" style={{gridTemplateColumns:'repeat(auto-fit,minmax('+Math.max(33,12+8*Math.max(...values.map(n=>String(n).length)))+'px,1fr))'}}>

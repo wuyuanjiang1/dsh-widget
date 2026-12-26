@@ -44,6 +44,7 @@ export type Plot = {
   yMin?: number
   yMax?: number
 }
+export type Hanoi = {type:'hanoi'; title?:string; disks:number}
 export type BinarySearch = {type:'binary-search'; title?:string; values:number[]; target:number}
 export type Damping = {type:'damping'; title?:string; ratio:number}
 export type Card = {
@@ -54,7 +55,7 @@ export type Card = {
   /** 可选：把 payload 发回模型的按钮 */
   buttons?: { label: string; action: string; payload?: Record<string, string | number | boolean> }[]
 }
-export type Widget = Circuit | Plot | Card | Math | BinarySearch | Damping
+export type Widget = Circuit | Plot | Card | Math | BinarySearch | Damping | Hanoi
 
 export type ValidationResult = { ok: true; widget: Widget } | { ok: false; error: string }
 
@@ -95,6 +96,10 @@ export const plotValue=(n:number|null)=>plotNumber(n,Math.abs(n??0)>=100?2:4)
 
 function sliderStep(raw: unknown, min: number, max: number): number | null {
   const step = raw === undefined ? (max - min) / 100 : num(raw)
+  // Chromium steps a range in decimal. String(Math.PI / 100) overshoots
+  // String(Math.PI) after 100 ticks, losing both zero and the last tick.
+  // Normalize old saved plots as well as new sine presets.
+  if (min === -Math.PI && max === Math.PI && step === Math.PI / 100) return Number(`${Math.PI}e-2`)
   return step !== null && Number.isFinite(step) && step > 0 ? step : null
 }
 
@@ -162,9 +167,15 @@ export function validateWidget(raw: unknown): ValidationResult {
     const action = raw.action === undefined ? undefined : str(raw.action, 40); if (action === null) return fail('circuit.action 过长')
     return { ok: true, widget: { type: 'circuit', title, chip, inputs, outputs, logic, action } }
   }
-  if (type === 'binary-search' || type === 'damping') {
+  if (type === 'binary-search' || type === 'damping' || type === 'hanoi') {
     const title = raw.title === undefined ? undefined : str(raw.title,40)
     if (title === null) return fail(type+'.title 过长')
+    if (type === 'hanoi') {
+      const e = checkKeys(raw,['type','title','disks'],type); if (e) return fail(e)
+      const disks = num(raw.disks)
+      if (disks === null || !Number.isInteger(disks) || disks < 1 || disks > 8) return fail('汉诺塔 disks 需要 1–8 的整数')
+      return {ok:true,widget:{type,title,disks}}
+    }
     if (type === 'damping') {
       const e = checkKeys(raw,['type','title','ratio'],type); if (e) return fail(e)
       const ratio = raw.ratio === undefined ? 0.25 : num(raw.ratio)
@@ -300,7 +311,7 @@ export function validateWidget(raw: unknown): ValidationResult {
     }
     return { ok: true, widget: { type: 'card', title, body, tone, buttons } }
   }
-  return fail(`未知 type "${String(type)}"（支持：math / circuit / plot / damping / binary-search / card / graph / mindmap / prims / program）`)
+  return fail(`未知 type "${String(type)}"（支持：math / circuit / plot / damping / binary-search / hanoi / card / graph / mindmap / prims / program）`)
 }
 
 /** 受限表达式求值：不跑 JS。只认数字、x、参数名、+ - * / ^ 和括号、白名单函数。递归下降，编译期拒绝一切越界 token。 */

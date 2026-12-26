@@ -73,6 +73,7 @@ export function cubeSection(T) {
       return button
     })
     const status=el(row,'strong')
+    status.setAttribute('data-widget-label','当前形状')
     const label=el(panel,'label','','d3-slice')
     el(label,'span','平移切面')
     const input=el(label,'input')

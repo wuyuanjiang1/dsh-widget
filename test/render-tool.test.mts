@@ -40,7 +40,7 @@ for(const [,raw] of tool.guidance.text.matchAll(/(\{.+?\})(?=[，。])/g)) {
   assert.deepEqual(receipt(null,tool.output.render(args,card),JSON.stringify(args)),card)
   if (spec.type) assert.equal(validateFenceBody(raw).ok,true)
 }
-assert.deepEqual(kinds,new Set(['plot','sine','mindmap','binary-search','damping','knot','solar','cube-section']))
+assert.deepEqual(kinds,new Set(['plot','sine','mindmap','binary-search','damping','knot','solar','cube-section','hanoi','octahedron','cube-tetrahedron','square-overlap']))
 
 assert.equal(compileExpr('-x^2+a1',['a1'])({x:3,a1:2}),-7)
 assert.equal(compileExpr('(-x)^2',[])({x:3}),9)
@@ -82,6 +82,19 @@ assert.deepEqual(receipt(horizontal,[]),horizontal)
 const describe=(card:typeof wave)=>tool.output.render({},card)[0].text
 assert.match(describe(horizontal),/x=6，实线 expr=18，虚线 compare=18，绝对差=0/)
 assert.doesNotMatch(describe(wave),/初始读数/)
+const rates=await tool.execute({...plot,spec:{type:'plot',expr:'16*x',compare:'45+7*x',xMin:0,xMax:12,at:9}},exec)
+assert.match(describe(rates),/x=9，.*绝对差=36。.*x=5 两者均为 80，x=6 实线 expr=96，虚线 compare=87/)
+for(const [expr,compare,xMax] of [['(x-2)^2','0',10],['x-5','0',101],['1/(x-5)','0',10]]) {
+  const check=await tool.execute({...plot,spec:{type:'plot',expr,compare,xMin:0,xMax,at:1}},exec)
+  assert.doesNotMatch(describe(check),/整数点核对/)
+}
+const hanoi=await tool.execute({...plot,spec:{type:'hanoi',disks:3}},exec)
+assert.match(describe(hanoi),/最少 7 步.*1号 A→C，2号 A→B，1号 C→B，3号 A→C，1号 B→A，2号 B→C，1号 A→C/)
+for(const spec of [{type:'hanoi'},{type:'hanoi',disks:0},{type:'hanoi',disks:9},{type:'hanoi',disks:2.5},
+    {type:'hanoi',disks:3,extra:true},{preset:'octahedron',spin:true},{preset:'cube-tetrahedron',objects:[]},{preset:'square-overlap',angle:45}]) {
+  await assert.rejects(tool.execute({...plot,spec},exec),/widget:invalid/)
+  assert.equal(receipt({...hanoi,code:JSON.stringify(spec)},[]),null)
+}
 const saving='10000*1.05^x', simple='10000*(1+0.05*x)'
 for(const [expr,compare] of [[saving,simple],[simple,saving]]) {
   const spec={type:'plot',expr,compare,label:'不要回传标签',xMin:0,xMax:30,at:'20'}
@@ -117,6 +130,18 @@ const sineArgs={id:'sine',title:'振幅、频率和相位',spec:{type:'sine'}}
 const sine=await tool.execute(sineArgs,exec)
 assert.equal(sine.kind,'plot')
 const sinusoid=JSON.parse(sine.code)
+// Check the serialized HTML attributes with exact decimal units. Binary
+// floating-point comparisons alone miss the last-step error in Chromium.
+const phase=sinusoid.params[2]
+const decimal=(n:number)=>{
+  const [whole,fraction='']=String(n).split('.')
+  return BigInt(whole+fraction.padEnd(20,'0'))
+}
+assert.equal(decimal(phase.min)+100n*decimal(phase.step),0n)
+assert.equal(200n*decimal(phase.step),decimal(phase.max)-decimal(phase.min))
+const old=JSON.parse(sine.code)
+old.params[2].step=Math.PI/100
+assert.deepEqual(receipt({...sine,code:JSON.stringify(old)},[]),sine)
 const y=compileExpr(sinusoid.expr,sinusoid.params.map(p=>p.name))
 for(const f of [.25,.5,1,2,4]) {
   assert.ok(Math.abs(y({x:.25/f,A:2,f,p:0})!-2)<1e-10)

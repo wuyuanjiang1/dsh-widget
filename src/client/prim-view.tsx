@@ -8,6 +8,7 @@
  */
 import { createElement as h, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Prim } from '../shared/prims.ts'
+import { plotNumber } from '../shared/protocol.ts'
 import { resolveColor } from '../shared/prims.ts'
 import type { StateSpec } from '../shared/state.ts'
 import { validateState, evalState } from '../shared/state.ts'
@@ -15,6 +16,7 @@ import { BUILD_TAG } from './build-tag.ts'
 import type { GraphSpec } from '../shared/graph.ts'
 import { compileGraph, mindTree } from '../shared/graph.ts'
 import { MindMap } from './mind-map.tsx'
+import { useSelection } from './use-selection.ts'
 
 const HOT = 'var(--dsw-alias-primary, #4d6bfe)'
 const COLD = 'var(--dsw-alias-border, #d4d7dc)'
@@ -146,7 +148,7 @@ export function PrimView({ prims, state, graph, controls = true, bare = false, c
   const svgRef = useRef<SVGSVGElement>(null)
   const [lockedH, setLockedH] = useState<number | null>(null)
   const st = useMemo(() => (state === undefined ? undefined : validateState(state)), [state])
-  const [ctrl, setCtrl] = useState<Record<string, number | string>>(() => Object.fromEntries((st?.ok ? st.spec.controls : []).map((c) => [c.id, c.value])))
+  const [ctrl, setCtrl] = useSelection<Record<string, number | string>>('controls', () => Object.fromEntries((st?.ok ? st.spec.controls : []).map((c) => [c.id, c.value])))
   const [gateIn, setGateIn] = useState<Record<string, 0 | 1>>(() => Object.fromEntries((graph?.nodes ?? []).filter((n) => n.gate === undefined).map((n) => [n.id, 0])))
   const values = useMemo<Values>(() => {
     const v: Values = {}
@@ -220,7 +222,9 @@ function Control({ c, value, onChange }: { c: import('../shared/state.ts').Contr
           onClick: () => onChange(o.value),
         }, o.label))))
     case 'switch': return h('label', { className: 'wt-slider' }, h('span', null, c.label ?? c.id), h('input', { type: 'checkbox', checked: value === 1, onChange: (e) => onChange(e.currentTarget.checked ? 1 : 0) }), h('span', { className: 'vv' }, value === 1 ? '1' : '0'))
-    case 'slider': { const s = c as Extract<typeof c, { kind: 'slider' }>; return h('label', { className: 'wt-slider' }, h('span', null, c.label ?? c.id), h('input', { type: 'range', min: s.min, max: s.max, step: s.step, value: value as number, onChange: (e) => { const v = +e.currentTarget.value; onChange(v) } }), h('span', { className: 'vv' }, String(value))) }
+    case 'slider': return h('label', { className: 'wt-slider' }, h('span', null, c.label ?? c.id),
+      h('input', { type: 'range', min: c.min, max: c.max, step: c.step, value: value as number, onChange: (e) => onChange(e.currentTarget.valueAsNumber) }),
+      h('span', { className: 'vv' }, plotNumber(Number(value))))
     case 'select': return h('label', { className: 'wt-slider' }, h('span', null, c.label ?? c.id), h('select', { value: value as string, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => onChange(e.currentTarget.value) }, c.options.map((o) => h('option', { key: o, value: o }, o))), h('span', { className: 'vv' }))
   }
 }

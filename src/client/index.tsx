@@ -1,5 +1,8 @@
 /** Native Chat fence layers. The DOM adapter is for older DSH hosts without a fence slot. */
 import { registerCards, type Host } from './tool-card.tsx'
+import { draftFor } from './draft.ts'
+import { SelectionFrame, type CardBinding } from './selection-frame.tsx'
+import { selectionSpec } from './selection-spec.ts'
 import { disposeSharedSandbox } from './sandbox.ts'
 import { DemoFence, type Fence } from './demo.tsx'
 import { createElement as h, type ReactNode } from 'react'
@@ -10,6 +13,7 @@ import type { GraphSpec } from '../shared/graph.ts'
 import { validatePrims, type Prim } from '../shared/prims.ts'
 import { validateProgram, type Program } from '../shared/program.ts'
 import { parseFirstJson } from '../shared/loose-json.ts'
+import { HanoiView } from './hanoi-view.tsx'
 import { CircuitView, PlotView, SearchView, DampingView, CardView, Diagnostic, GraphView, PrimView, ProgramView } from './views.tsx'
 import { MathView } from './math-view.tsx'
 import { cssWithLogic as css, tagCss } from './styles.ts'
@@ -86,6 +90,7 @@ function renderWidget(w: Widget, onAction: (action: string, payload: Record<stri
       : w.type === 'circuit' ? h(CircuitView, { spec: w, onAction })
       : w.type === 'plot' ? h(PlotView, { spec: w })
       : w.type === 'damping' ? h(DampingView, { spec: w })
+      : w.type === 'hanoi' ? h(HanoiView, { disks: w.disks, title: w.title })
       : w.type === 'binary-search' ? h(SearchView, { spec: w })
       : w.type === 'program' ? h(ProgramView, { spec: w })
       : w.type === 'graph' ? h(GraphView, { spec: w, onAction })
@@ -209,8 +214,11 @@ export function installDomFenceRenderer(send: ActionHandler): () => void {
 export const inject = ['sessions', 'slots', 'configForms']
 const FENCE_SLOT = 'conversation.chat.markdown.fence'
 
-function WidgetFence({code, streaming, children, onWidgetAction}: Fence & {
+function WidgetFence({code, streaming, children, onWidgetAction, binding, sessionId, meta, appendToDraft}: Fence & {
   onWidgetAction: (a:string,p:Record<string,unknown>)=>void
+  binding?:CardBinding
+  sessionId?:string
+  appendToDraft?:(text:string)=>boolean
 }) {
   const body = code.trim()
   // DSH reports document-level streaming. Preview only complete, validated data-only trees.
@@ -225,11 +233,20 @@ function WidgetFence({code, streaming, children, onWidgetAction}: Fence & {
   const result = widgetOf(body)
   if (streaming && (!result || 'error' in result)) return h('span', {role:'status'}, '正在生成交互图…')
   if (!result) return children
-  return h('div', {className:'wt-host', key:body},
-    h('style', null, css + tagCss),
-    'error' in result
-      ? h('details', null, h('summary', null, '交互图未生成，查看原因和原始代码'), h(Diagnostic, {error:result.error}), children)
-      : renderWidget(result.widget,onWidgetAction))
+  const content=()=>{
+    if ('error' in result) return h('details', null, h('summary', null, '交互图未生成，查看原因和原始代码'), h(Diagnostic, {error:result.error}), children)
+    const view=renderWidget(result.widget,onWidgetAction)
+    // The native fence slot provides no message or turn ID. Do not conflate
+    // two anonymous fences solely because their JSON happens to be the same.
+    const id=typeof meta==='string' ? /(?:^|\s)id=([A-Za-z0-9_-]{1,48})(?=\s|$)/.exec(meta)?.[1] : undefined
+    const source=binding ?? (sessionId && id ? {sessionId,id,source:'fence\n'+body,appendToDraft,updatable:false} : undefined)
+    if (!source) return view
+    const spec=selectionSpec(result.widget)
+    if (!spec) return view
+    return h(SelectionFrame,{key:JSON.stringify([source.sessionId,source.source,source.id,source.update]),
+      binding:source,spec,children:view})
+  }
+  return h('div', {className:'wt-host', key:body},h('style', null, css + tagCss),content())
 }
 
 type Context = Host & {sessions:{scope:(id:string)=>{get:(k:string)=>unknown}|null}}
@@ -255,8 +272,9 @@ export function apply(ctx: Context): () => void {
     const register = (key: string, layer: typeof WidgetFence | typeof DemoFence, inject: (id:string)=>unknown) =>
       ctx.slots.register({name:FENCE_SLOT,key,id:'@wuyuan/dsh-widget/fence/'+key,inject},layer)
     const disposers = [
-      register('widget', WidgetFence, id => ({onWidgetAction:(a:string,p:Record<string,unknown>)=>send(id,a,p)})),
-      ...['widget-html','widget-3d'].map(key => register(key, DemoFence, () => ({
+      register('widget', WidgetFence, id => ({appendToDraft:draftFor(ctx,id),onWidgetAction:(a:string,p:Record<string,unknown>)=>send(id,a,p)})),
+      ...['widget-html','widget-3d'].map(key => register(key, DemoFence, id => ({
+        appendToDraft:draftFor(ctx,id),
         hooks: {interactivePreview:ctx.configForms.developerTools.enabled},
       }))),
     ]

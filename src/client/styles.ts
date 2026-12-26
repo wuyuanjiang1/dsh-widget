@@ -107,7 +107,22 @@ export const programCss = `
 .wt-program-err { margin-top: 6px; }
 .wt-src { font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--dsw-alias-label-secondary, #6b7280); background: var(--dsw-alias-bg-layer-2, rgba(0,0,0,.03)); border-radius: 6px; padding: 8px 10px; margin: 6px 0 0; max-height: 180px; overflow: auto; white-space: pre-wrap; }
 `
-export const cssWithLogic = css + primCss + programCss + btnCss
+export const selectionCss = `
+.wt-selection { min-width:0; margin:14px 0; color:var(--dsw-alias-label-primary,#1f2328); }
+.wt-selection > div:first-child > .wt-root { margin-block:0; }
+.wt-state-bar { display:flex; align-items:center; gap:4px 10px; flex-wrap:wrap; font:12px/1.5 var(--dsw-font-family,system-ui,sans-serif); margin:5px 0 0; color:var(--dsw-alias-label-secondary,#606977); }
+.wt-state-bar button,.wt-state-info button { appearance:none; background:none; color:inherit; font:inherit; display:inline-flex; align-items:center; justify-content:center; gap:5px; border:0; border-radius:7px; padding:5px 7px; min-height:30px; cursor:pointer; }
+.wt-state-bar button svg { height:15px; width:15px; fill:none; stroke:currentColor; stroke-width:1.45; stroke-linecap:round; stroke-linejoin:round; }
+.wt-state-bar button:hover,.wt-state-info button:hover,.wt-state-bar button[aria-expanded=true] { background:color-mix(in srgb,currentColor 7%,transparent); }
+.wt-state-bar button:disabled { opacity:.55; cursor:default; }
+.wt-state-bar .wt-state-ask { margin-inline-start:auto; color:var(--dsw-alias-label-primary,#27354a); font-weight:550; }
+.wt-state-info,.wt-state-notice { font:12.5px/1.65 var(--dsw-font-family,system-ui,sans-serif); padding:8px 10px; border-radius:10px; margin-top:5px; overflow-wrap:anywhere; background:color-mix(in srgb,currentColor 4%,transparent); font-variant-numeric:tabular-nums; }
+.wt-state-info .wt-state-bar {justify-content:space-between;}
+.wt-state-notice { background:transparent; color:var(--dsw-alias-label-secondary,#606977); padding-block:0; }
+.wt-state-copy { white-space:pre-wrap; user-select:all; }
+.wt-state-history { margin-block:10px; }
+`
+export const cssWithLogic = css + primCss + programCss + btnCss + selectionCss
 export const tagCss = `
 .wt-warn { font-size: 11px; color: #b45309; margin-top: 6px; opacity: .9; }.wt-tag { display:none; font-size: 10px; color: var(--dsw-alias-label-secondary, #6b7280); opacity: .55; margin-top: 6px; letter-spacing: .02em; }`
 export const logicCss = `

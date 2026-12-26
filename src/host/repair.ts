@@ -99,7 +99,7 @@ export function buildCorrection(failures: readonly FenceFailure[]): string {
     '',
     list,
     '',
-    ...failures.some(f=>f.type==='widget-3d') ? ['widget-3d 用 {"preset":"solar"}、{"preset":"knot"}、{"preset":"cube-section"} 或包含 objects 的 JSON。links 从 0 编号。'] : [],
-    '普通 widget 的 type 使用 math/circuit/plot/sine/damping/binary-search/card/graph/mindmap/prims/program。program.src 返回图元数组。',
+    ...failures.some(f=>f.type==='widget-3d') ? ['widget-3d 用 {"preset":"solar"}、{"preset":"knot"}、{"preset":"cube-section"}、{"preset":"octahedron"}、{"preset":"cube-tetrahedron"}、{"preset":"square-overlap"} 或包含 objects 的 JSON。links 从 0 编号。'] : [],
+    '普通 widget 的 type 使用 math/circuit/plot/sine/damping/binary-search/hanoi/card/graph/mindmap/prims/program。program.src 返回图元数组。',
   ].join('\n')
 }
