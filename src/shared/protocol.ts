@@ -27,6 +27,15 @@ export type Circuit = {
 export type Plot = {
   type: 'plot'
   title?: string
+  formula?: string
+  width?: number
+  height?: number
+  /** A second expression on the same axes, using the same parameters. */
+  compare?: string
+  label?: string
+  compareLabel?: string
+  /** Initial horizontal position of the interactive readout. */
+  at?: number
   /** 表达式白名单：x 与 params 中的名字；函数 sin cos tan sqrt abs exp log；运算 + - * / ^ */
   expr: string
   params?: { name: string; value: number; min: number; max: number; step?: number; label?: string }[]
@@ -35,6 +44,9 @@ export type Plot = {
   yMin?: number
   yMax?: number
 }
+export type Hanoi = {type:'hanoi'; title?:string; disks:number}
+export type BinarySearch = {type:'binary-search'; title?:string; values:number[]; target:number}
+export type Damping = {type:'damping'; title?:string; ratio:number}
 export type Card = {
   type: 'card'
   title?: string
@@ -43,7 +55,7 @@ export type Card = {
   /** 可选：把 payload 发回模型的按钮 */
   buttons?: { label: string; action: string; payload?: Record<string, string | number | boolean> }[]
 }
-export type Widget = Circuit | Plot | Card
+export type Widget = Circuit | Plot | Card | Math | BinarySearch | Damping | Hanoi
 
 export type ValidationResult = { ok: true; widget: Widget } | { ok: false; error: string }
 
@@ -55,7 +67,41 @@ export const MAX_WIDGET_BYTES = 8000
 function fail(error: string): ValidationResult { return { ok: false, error } }
 function isObj(v: unknown): v is Record<string, unknown> { return typeof v === 'object' && v !== null && !Array.isArray(v) }
 function str(v: unknown, max = 80): string | null { return typeof v === 'string' && v.length <= max ? v : null }
-function num(v: unknown): number | null { return typeof v === 'number' && Number.isFinite(v) ? v : null }
+// Some tool calls quote nested plot numbers. Never coerce empty strings, units or non-decimal literals.
+function num(v: unknown): number | null {
+  if (typeof v === 'string') {
+    const text = v.trim()
+    if (!/^-?\d+(?:\.\d*)?$/.test(text)) return null
+    v = Number(text)
+  }
+  return typeof v === 'number' && Number.isFinite(v) ? v : null
+}
+
+// A constant curve is occasionally passed as a JSON number by the host.
+// Express exponents using the existing grammar and keep rejecting other values.
+function plotExpression(v:unknown):string|null {
+  if (typeof v==='number' && Number.isFinite(v)) return String(v).replace(/e\+?/,'*10^')
+  return str(v,120)
+}
+
+// Format the initial value in the host receipt and the live cursor identically.
+export function plotNumber(n:number|null, digits=4) {
+  if (n===null || !Number.isFinite(n)) return '未定义'
+  if (n===0) return '0'
+  if (Math.abs(n)>=1e7 || Math.abs(n)<10**(-digits)) return n.toExponential(2)
+  return String(+n.toFixed(digits))
+}
+
+export const plotValue=(n:number|null)=>plotNumber(n,Math.abs(n??0)>=100?2:4)
+
+function sliderStep(raw: unknown, min: number, max: number): number | null {
+  const step = raw === undefined ? (max - min) / 100 : num(raw)
+  // Chromium steps a range in decimal. String(Math.PI / 100) overshoots
+  // String(Math.PI) after 100 ticks, losing both zero and the last tick.
+  // Normalize old saved plots as well as new sine presets.
+  if (min === -Math.PI && max === Math.PI && step === Math.PI / 100) return Number(`${Math.PI}e-2`)
+  return step !== null && Number.isFinite(step) && step > 0 ? step : null
+}
 
 function checkKeys(obj: Record<string, unknown>, allowed: string[], at: string): string | null {
   for (const k of Object.keys(obj)) if (!allowed.includes(k)) return `${at}: 未知字段 "${k}"`
@@ -121,12 +167,65 @@ export function validateWidget(raw: unknown): ValidationResult {
     const action = raw.action === undefined ? undefined : str(raw.action, 40); if (action === null) return fail('circuit.action 过长')
     return { ok: true, widget: { type: 'circuit', title, chip, inputs, outputs, logic, action } }
   }
+  if (type === 'binary-search' || type === 'damping' || type === 'hanoi') {
+    const title = raw.title === undefined ? undefined : str(raw.title,40)
+    if (title === null) return fail(type+'.title 过长')
+    if (type === 'hanoi') {
+      const e = checkKeys(raw,['type','title','disks'],type); if (e) return fail(e)
+      const disks = num(raw.disks)
+      if (disks === null || !Number.isInteger(disks) || disks < 1 || disks > 8) return fail('汉诺塔 disks 需要 1–8 的整数')
+      return {ok:true,widget:{type,title,disks}}
+    }
+    if (type === 'damping') {
+      const e = checkKeys(raw,['type','title','ratio'],type); if (e) return fail(e)
+      const ratio = raw.ratio === undefined ? 0.25 : num(raw.ratio)
+      if (ratio === null || ratio < 0 || ratio > 3) return fail('阻尼比 ratio 应在 0–3 之间')
+      return {ok:true,widget:{type,title,ratio}}
+    }
+    const e = checkKeys(raw,['type','title','values','target'],type); if (e) return fail(e)
+    if (!Array.isArray(raw.values) || !raw.values.length || raw.values.length > 32) return fail('values 需要 1–32 个升序整数')
+    const values:number[] = []
+    for (const item of raw.values) {
+      const n = num(item)
+      if (n === null || !Number.isSafeInteger(n) || Math.abs(n)>99999) return fail('values 需要绝对值不超过 99999 的整数')
+      if (values.length && n < values[values.length-1]) return fail('二分查找需要升序数组')
+      values.push(n)
+    }
+    const target = num(raw.target)
+    if (target === null || !Number.isSafeInteger(target) || Math.abs(target)>99999) return fail('target 需要绝对值不超过 99999 的整数')
+    return {ok:true,widget:{type,title,values,target}}
+  }
+  if (type === 'sine') {
+    const e=checkKeys(raw,['type','title'],type)
+    if (e) return fail('正弦波预设只接受 type 和 title，指定参数范围时请用 plot')
+    // Ordinary frequency f is cycles per unit, not angular frequency. The
+    // renderer and replay adapter see a normal plot with the same three inputs.
+    return validateWidget({
+      type:'plot',title:raw.title,expr:'A*sin(2*pi*f*x+p)',formula:'y = A \\sin(2\\pi f x + \\varphi)',
+      xMin:-2,xMax:2,yMin:-3,yMax:3,at:.25,
+      params:[
+        {name:'A',label:'振幅 A',value:1,min:0,max:3,step:.01},
+        {name:'f',label:'频率 f',value:1,min:.25,max:4,step:.05},
+        {name:'p',label:'相位 φ（弧度）',value:0,min:-Math.PI,max:Math.PI,step:Math.PI/100},
+      ],
+    })
+  }
   if (type === 'plot') {
-    const e = checkKeys(raw, ['type', 'title', 'expr', 'formula', 'params', 'xMin', 'xMax', 'yMin', 'yMax', 'state', 'height', 'width'], 'plot'); if (e) return fail(e)
-    const expr = str(raw.expr, 120); if (expr === null || !EXPR_RE.test(expr)) return fail('plot.expr 含非法字符')
-    const xMin = num(raw.xMin), xMax = num(raw.xMax); if (xMin === null || xMax === null || xMax <= xMin || xMax - xMin > 1e4) return fail('plot.xMin/xMax 非法')
+    const e = checkKeys(raw, ['type', 'title', 'expr', 'formula', 'params', 'xMin', 'xMax', 'yMin', 'yMax', 'state', 'height', 'width','compare','label','compareLabel','at'], 'plot'); if (e) return fail(e)
+    const expr = plotExpression(raw.expr); if (expr === null || !EXPR_RE.test(expr)) return fail('plot.expr 需要函数表达式或有限数值')
+    const compare = raw.compare === undefined ? undefined : plotExpression(raw.compare)
+    if (compare === null || (compare !== undefined && !EXPR_RE.test(compare))) return fail('plot.compare 需要第二条函数表达式')
+    const label = raw.label === undefined ? undefined : str(raw.label,24)?.trim()
+    const compareLabel = raw.compareLabel === undefined ? undefined : str(raw.compareLabel,24)?.trim()
+    if ((raw.label !== undefined && !label) || (raw.compareLabel !== undefined && (!compareLabel || !compare))) return fail('曲线标签需要 1–24 个字符，compareLabel 需配合 compare')
+    const xMin = num(raw.xMin), xMax = num(raw.xMax)
+    if (xMin === null || xMax === null) return fail(`plot.${xMin === null ? 'xMin' : 'xMax'} 需要有限数值，不带单位`)
+    if (xMax <= xMin || xMax - xMin > 1e4) return fail('plot 需要 xMin < xMax，跨度不超过 10000，xMin 可以为 0')
+    const at = raw.at === undefined ? undefined : num(raw.at)
+    if (at === null || (at !== undefined && (at < xMin || at > xMax))) return fail('plot.at 必须在横轴范围内')
     const yMin = raw.yMin === undefined ? undefined : num(raw.yMin); if (yMin === null) return fail('plot.yMin 非法')
     const yMax = raw.yMax === undefined ? undefined : num(raw.yMax); if (yMax === null) return fail('plot.yMax 非法')
+    if (yMin !== undefined && yMax !== undefined && yMax <= yMin) return fail('yMax 必须大于 yMin')
     let params: Plot['params'] = []
     if (raw.params !== undefined) {
       if (!Array.isArray(raw.params) || raw.params.length > 4) return fail('plot.params 最多 4 个')
@@ -136,7 +235,7 @@ export function validateWidget(raw: unknown): ValidationResult {
         const name = str(p.name, 16); if (name === null || !ID_RE.test(name) || name === 'x') return fail('plot.params[].name 非法')
         const value = num(p.value), min = num(p.min), max = num(p.max)
         if (value === null || min === null || max === null || max <= min || value < min || value > max) return fail(`plot.params[${name}] 的 value/min/max 非法`)
-        const step = p.step === undefined ? (max - min) / 100 : num(p.step); if (step === null || step <= 0) return fail(`plot.params[${name}].step 非法`)
+        const step = sliderStep(p.step, min, max); if (step === null) return fail(`plot.params[${name}].step 必须是正数`)
         const label = p.label === undefined ? name : str(p.label, 16); if (label === null) return fail(`plot.params[${name}].label 过长`)
         params = [...params, { name, value, min, max, step, label }]
       }
@@ -145,24 +244,43 @@ export function validateWidget(raw: unknown): ValidationResult {
     // 宽容：模型常把 state.controls 写到 plot 上。把其中数值型滑块并入 params，
     // 其余（开关/下拉）丢弃——plot 的交互就是参数滑块。
     const state = raw.state as { controls?: unknown } | undefined
-    if (state !== undefined && Array.isArray(state.controls)) {
+    if (Array.isArray(state?.controls)) {
       for (const c of state.controls) {
         if (typeof c !== 'object' || c === null) continue
         const ctl = c as Record<string, unknown>
         if (ctl.kind !== 'slider') continue
         const name = str(ctl.id, 16); const value = num(ctl.value); const min = num(ctl.min); const max = num(ctl.max)
         if (name === null || !ID_RE.test(name) || name === 'x') continue
-        if (value === null || min === null || max === null || max <= min) continue
+        if (value === null || min === null || max === null || max <= min || value < min || value > max) continue
+        const step = sliderStep(ctl.step, min, max)
+        if (step === null) continue
         if (params.some((p) => p.name === name)) continue
         if (params.length >= 4) break
-        params = [...params, { name, value, min, max, step: (max - min) / 100, label: str(ctl.label, 16) ?? name }]
+        params = [...params, { name, value, min, max, step, label: str(ctl.label, 16) ?? name }]
       }
     }
     const canvas = readCanvas(raw)
     if (canvas === null) return fail('plot.height/width 需要 160–900 / 240–900')
     const formula = typeof raw.formula === 'string' && raw.formula.length <= 400 ? raw.formula : undefined
     if (raw.formula !== undefined && formula === undefined) return fail('plot.formula 需要 1–400 字符的 LaTeX')
-    return { ok: true, widget: { type: 'plot', title, expr, formula, params, xMin, xMax, yMin, yMax, ...(canvas ?? {}) } }
+    const names = params.map(p => p.name)
+    if (new Set(names).size !== names.length) return fail('参数名不能重复')
+    // Time t may stand for the single independent variable, but never overwrite
+    // a real parameter, conflate x and t or rewrite part of an identifier.
+    const input = [expr, ...(compare ? [compare] : [])]
+    const alias = !names.includes('t') && !input.some(s=>/\bx\b/.test(s))
+    const expressions = input.map(s=>alias ? s.replace(/\bt\b/g,'x') : s)
+    const variables = new Set<string>()
+    for (const expression of expressions) {
+      const check = compileExprDiag(expression,names)
+      if (!check.ok) return fail(check.reason)
+      for (const name of check.variables) variables.add(name)
+    }
+    for (const name of names) {
+      if (['pi','e'].includes(name) || Object.hasOwn(Object.prototype,name)) return fail('请更换保留参数名 '+name)
+      if (!variables.has(name)) return fail('表达式没有使用滑块参数 '+name)
+    }
+    return { ok: true, widget: { type, title, expr:expressions[0], compare:expressions[1], label, compareLabel, at, formula, params, xMin, xMax, yMin, yMax, ...canvas } }
   }
   if (type === 'card') {
     const e = checkKeys(raw, ['type', 'title', 'body', 'tone', 'buttons'], 'card'); if (e) return fail(e)
@@ -193,11 +311,11 @@ export function validateWidget(raw: unknown): ValidationResult {
     }
     return { ok: true, widget: { type: 'card', title, body, tone, buttons } }
   }
-  return fail(`未知 type "${String(type)}"（支持：math / circuit / plot / card / graph / prims / program）`)
+  return fail(`未知 type "${String(type)}"（支持：math / circuit / plot / damping / binary-search / hanoi / card / graph / mindmap / prims / program）`)
 }
 
 /** 受限表达式求值：不跑 JS。只认数字、x、参数名、+ - * / ^ 和括号、白名单函数。递归下降，编译期拒绝一切越界 token。 */
-export type ExprDiag = { ok: true; fn: (vars: Record<string, number>) => number | null } | { ok: false; reason: string }
+export type ExprDiag = { ok: true; fn: (vars: Record<string, number>) => number | null; variables: ReadonlySet<string> } | { ok: false; reason: string }
 /** 诊断版：返回失败原因而不是静默 null。渲染器用它把原因画在图上。 */
 export function compileExprDiag(expr: string, paramNames: string[]): ExprDiag {
   const bad = (reason: string): ExprDiag => ({ ok: false, reason })
@@ -208,8 +326,7 @@ export function compileExprDiag(expr: string, paramNames: string[]): ExprDiag {
   }
   const FN: Record<string, (n: number) => number> = { sin: Math.sin, cos: Math.cos, tan: Math.tan, sqrt: Math.sqrt, abs: Math.abs, exp: Math.exp, log: Math.log, ln: Math.log }
   const CONST: Record<string, number> = { pi: Math.PI, e: Math.E }
-  if (!/^[A-Za-z0-9_+\-*/^().\s]{1,120}$/.test(expr)) return () => null
-  const tokens = expr.match(/([A-Za-z_]+|\d+\.?\d*|[+\-*/^()])/g)
+  const tokens = expr.match(/([A-Za-z_][A-Za-z0-9_]*|\d+\.?\d*|\.\d+|[+\-*/^()])/g)
   if (tokens === null) return bad('tokenizer 返回空')
   if (tokens.join('') !== expr.replace(/\s+/g, '')) return bad(`token 拼接不等于原文: tokens=[${tokens.join(',')}]`)
   if (paramNames.some((n) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(n))) return bad(`paramNames 非法: ${JSON.stringify(paramNames)}`)
@@ -220,36 +337,46 @@ export function compileExprDiag(expr: string, paramNames: string[]): ExprDiag {
   const peek = () => tokens[pos]
   const next = () => tokens[pos++]
   const isIdent = (t: string | undefined) => t !== undefined && /^[A-Za-z_]/.test(t)
-  const isNum = (t: string | undefined) => t !== undefined && /^\d/.test(t)
+  const isNum = (t: string | undefined) => t !== undefined && /^[\d.]/.test(t)
+  const variables = new Set<string>()
 
   function primary(): Node | null {
     const t = next()
     if (t === undefined) return null
     if (t === '(') { const e = expr0(); return next() === ')' ? e : null }
-    if (t === '-') { const a = primary(); return a === null ? null : { k: 'un', op: '-', a } }
-    if (t === '+') return primary()
     if (isNum(t)) return { k: 'num', v: parseFloat(t) }
     if (isIdent(t)) {
       if (peek() === '(') {
-        if (FN[t] === undefined) return null
+        if (!Object.hasOwn(FN,t)) return null
         next(); const a = expr0(); if (a === null || next() !== ')') return null
         return { k: 'call', fn: t, a }
       }
-      if (t === 'x' || paramNames.includes(t) || CONST[t] !== undefined) return { k: 'var', name: t }
+      if (t === 'x' || paramNames.includes(t) || Object.hasOwn(CONST,t)) {
+        variables.add(t)
+        return { k: 'var', name: t }
+      }
       // 报清楚是哪个名字不认识，而不是含糊的「解析失败 @token[n]」
       unknownName = t
       return null
     }
     return null
   }
-  function power(): Node | null {
-    let a = primary(); if (a === null) return null
-    while (peek() === '^') { next(); const b = primary(); if (b === null) return null; a = { k: 'bin', op: '^', a, b } }
-    return a
+  // Exponents associate to the right and bind more tightly than a leading sign.
+  function signedPower(): Node | null {
+    if (peek() === '-' || peek() === '+') {
+      const sign = next()
+      const a = signedPower()
+      return a === null || sign === '+' ? a : { k: 'un', op: '-', a }
+    }
+    const a = primary()
+    if (a === null || peek() !== '^') return a
+    next()
+    const b = signedPower()
+    return b === null ? null : { k: 'bin', op: '^', a, b }
   }
   function term(): Node | null {
-    let a = power(); if (a === null) return null
-    while (peek() === '*' || peek() === '/') { const op = next()!; const b = power(); if (b === null) return null; a = { k: 'bin', op, a, b } }
+    let a = signedPower(); if (a === null) return null
+    while (peek() === '*' || peek() === '/') { const op = next()!; const b = signedPower(); if (b === null) return null; a = { k: 'bin', op, a, b } }
     return a
   }
   function expr0(): Node | null {
@@ -285,7 +412,7 @@ export function compileExprDiag(expr: string, paramNames: string[]): ExprDiag {
   }
   const fn = (vars: Record<string, number>): number | null => { lastReason = ''; const r = evalNode(root, vars); if (r === null && !lastReason) lastReason = '运算结果非有限数（如除零/溢出）'; return r }
   fn.reason = () => lastReason
-  return { ok: true, fn }
+  return { ok: true, fn, variables }
 }
 export function compileExpr(expr: string, paramNames: string[]): (vars: Record<string, number>) => number | null {
   const d = compileExprDiag(expr, paramNames)

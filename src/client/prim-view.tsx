@@ -8,6 +8,7 @@
  */
 import { createElement as h, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Prim } from '../shared/prims.ts'
+import { plotNumber } from '../shared/protocol.ts'
 import { resolveColor } from '../shared/prims.ts'
 import type { StateSpec } from '../shared/state.ts'
 import { validateState, evalState } from '../shared/state.ts'
@@ -15,6 +16,7 @@ import { BUILD_TAG } from './build-tag.ts'
 import type { GraphSpec } from '../shared/graph.ts'
 import { compileGraph, mindTree } from '../shared/graph.ts'
 import { MindMap } from './mind-map.tsx'
+import { useSelection } from './use-selection.ts'
 
 const HOT = 'var(--dsw-alias-primary, #4d6bfe)'
 const COLD = 'var(--dsw-alias-border, #d4d7dc)'
@@ -29,14 +31,17 @@ function isHot(bind: string | undefined, values: Values): boolean | null {
 }
 
 function renderPrim(p: Prim, values: Values, key: number): ReactNode {
-  const hot = isHot(p.bind, values)
+  const hot = isHot('bind' in p ? p.bind : undefined, values)
   const opacity = 'opacity' in p && p.opacity !== undefined ? p.opacity : undefined
   // bind 亮/灭配色：on/off 覆盖默认的 primary / 原色
   const onC = 'on' in p ? resolveColor(p.on) : undefined
   const offC = 'off' in p ? resolveColor(p.off) : undefined
   const hotColor = onC ?? HOT
   const coldColor = (orig: string | undefined) => offC ?? orig
-  const strokeOf = (def: string) => hot === true ? hotColor : (hot === false ? coldColor(resolveColor(p.stroke)) ?? def : resolveColor(p.stroke) ?? def)
+  const strokeOf = (def: string) => {
+    const color='stroke' in p ? resolveColor(p.stroke) : undefined
+    return hot === true ? hotColor : (hot === false ? coldColor(color) ?? def : color ?? def)
+  }
   switch (p.p) {
     case 'circle': {
       const fill = hot === true ? hotColor : (hot === false ? coldColor(resolveColor(p.fill)) ?? 'none' : resolveColor(p.fill) ?? 'none')
@@ -86,7 +91,11 @@ function bounds(prims: Prim[]): { x: number; y: number; w: number; h: number } {
       case 'line': x0 = Math.min(x0, ex(p.x1), ex(p.x2)); y0 = Math.min(y0, ey(p.y1), ey(p.y2)); x1 = Math.max(x1, ex(p.x1), ex(p.x2)); y1 = Math.max(y1, ey(p.y1), ey(p.y2)); break
       case 'path': { for (const m of p.d.matchAll(/(-?\d+\.?\d*)[ ,](-?\d+\.?\d*)/g)) { const x = ex(+m[1]!), y = ey(+m[2]!); x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y) } break }
       case 'polygon': for (let i = 0; i < p.pts.length; i += 2) { x0 = Math.min(x0, ex(p.pts[i]!)); y0 = Math.min(y0, ey(p.pts[i + 1]!)); x1 = Math.max(x1, ex(p.pts[i]!)); y1 = Math.max(y1, ey(p.pts[i + 1]!)) } break
-      case 'text': x0 = Math.min(x0, ex(p.x)); y0 = Math.min(y0, ey(p.y - p.size)); x1 = Math.max(x1, ex(p.x + p.t.length * p.size * 0.7)); y1 = Math.max(y1, ey(p.y + 4)); break
+      case 'text': {
+        const size=p.size ?? 13
+        x0 = Math.min(x0, ex(p.x)); y0 = Math.min(y0, ey(p.y - size))
+        x1 = Math.max(x1, ex(p.x + p.t.length * size * 0.7)); y1 = Math.max(y1, ey(p.y + 4)); break
+      }
       case 'g': for (const c of p.items) visit(c, dx + (p.translate?.[0] ?? 0), dy + (p.translate?.[1] ?? 0)); break
     }
   }
@@ -106,8 +115,8 @@ function gateEval(kind: string, ins: number[]): 0 | 1 {
     case 'xor': return (ins.reduce((a, b) => a + b, 0) & 1) as 0 | 1
     case 'xnor': return ((ins.reduce((a, b) => a + b, 0) & 1) ^ 1) as 0 | 1
     case 'not': return ins[0] === 1 ? 0 : 1
-    case 'buf': return ins[0] ?? 0
-    case 'mux': { const [d0, d1, sel] = ins; return sel === 1 ? (d1 ?? 0) : (d0 ?? 0) }
+    case 'buf': return ins[0] === 1 ? 1 : 0
+    case 'mux': { const [d0, d1, sel] = ins; return (sel === 1 ? d1 : d0) === 1 ? 1 : 0 }
     default: return 0
   }
 }
@@ -139,7 +148,7 @@ export function PrimView({ prims, state, graph, controls = true, bare = false, c
   const svgRef = useRef<SVGSVGElement>(null)
   const [lockedH, setLockedH] = useState<number | null>(null)
   const st = useMemo(() => (state === undefined ? undefined : validateState(state)), [state])
-  const [ctrl, setCtrl] = useState<Record<string, number | string>>(() => Object.fromEntries((st?.ok ? st.spec.controls : []).map((c) => [c.id, c.value])))
+  const [ctrl, setCtrl] = useSelection<Record<string, number | string>>('controls', () => Object.fromEntries((st?.ok ? st.spec.controls : []).map((c) => [c.id, c.value])))
   const [gateIn, setGateIn] = useState<Record<string, 0 | 1>>(() => Object.fromEntries((graph?.nodes ?? []).filter((n) => n.gate === undefined).map((n) => [n.id, 0])))
   const values = useMemo<Values>(() => {
     const v: Values = {}
@@ -196,7 +205,7 @@ export function PrimView({ prims, state, graph, controls = true, bare = false, c
   }
   return h('div', { className: bare ? 'wt-bare' : 'wt-root' },
     h('svg', { ref: svgRef, className: 'wt-prims', preserveAspectRatio: 'xMidYMid meet', style: natural ? { width: `${Math.ceil(bb.w)}px`, height: `${Math.ceil(bb.h)}px`, maxWidth: 'none' } : (declared !== null ? { aspectRatio: `${bb.w} / ${bb.h}`, height: 'auto' } : { height: lockedH ?? undefined }), viewBox: `${bb.x} ${bb.y} ${bb.w} ${bb.h}`, role: 'img', onClick: graph !== undefined && graph.nodes.some((n) => n.gate !== undefined) ? onSvgClick : undefined },
-      prims.map((p, i) => h('g', { key: i, 'data-bind': p.bind ?? undefined }, renderPrim(p, values, i)))),
+      prims.map((p, i) => h('g', { key: i, 'data-bind': 'bind' in p ? p.bind : undefined }, renderPrim(p, values, i)))),
     controls && st?.ok && st.spec.controls.length ? h('div', { className: 'wt-controls' }, st.spec.controls.map((c) => h(Control, { key: c.id, c, value: ctrl[c.id], onChange: (v) => setCtrl((s) => ({ ...s, [c.id]: v })) }))) : null,
     badText !== null ? h('div', { className: 'wt-warn wt-nan-warn' }, `数值异常：${badText}`) : null,
     bare ? null : h('div', { className: 'wt-tag' }, `widget ${BUILD_TAG}`),
@@ -213,8 +222,10 @@ function Control({ c, value, onChange }: { c: import('../shared/state.ts').Contr
           onClick: () => onChange(o.value),
         }, o.label))))
     case 'switch': return h('label', { className: 'wt-slider' }, h('span', null, c.label ?? c.id), h('input', { type: 'checkbox', checked: value === 1, onChange: (e) => onChange(e.currentTarget.checked ? 1 : 0) }), h('span', { className: 'vv' }, value === 1 ? '1' : '0'))
-    case 'slider': { const s = c as Extract<typeof c, { kind: 'slider' }>; return h('label', { className: 'wt-slider' }, h('span', null, c.label ?? c.id), h('input', { type: 'range', min: s.min, max: s.max, step: s.step, value: value as number, onChange: (e) => { const v = +e.currentTarget.value; onChange(v) } }), h('span', { className: 'vv' }, String(value))) }
-    case 'select': { const s = c as Extract<typeof c, { kind: 'select' }>; return h('label', { className: 'wt-slider' }, h('span', null, c.label ?? c.id), h('select', { value: value as string, onChange: (e) => onChange(e.currentTarget.value) }, s.options.map((o) => h('option', { key: o, value: o }, o))), h('span', { className: 'vv' })) }
+    case 'slider': return h('label', { className: 'wt-slider' }, h('span', null, c.label ?? c.id),
+      h('input', { type: 'range', min: c.min, max: c.max, step: c.step, value: value as number, onChange: (e) => onChange(e.currentTarget.valueAsNumber) }),
+      h('span', { className: 'vv' }, plotNumber(Number(value))))
+    case 'select': return h('label', { className: 'wt-slider' }, h('span', null, c.label ?? c.id), h('select', { value: value as string, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => onChange(e.currentTarget.value) }, c.options.map((o) => h('option', { key: o, value: o }, o))), h('span', { className: 'vv' }))
   }
 }
 

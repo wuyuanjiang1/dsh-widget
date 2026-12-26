@@ -3,7 +3,8 @@ import { parseFirstJson } from './loose-json.ts'
 const shapes = ['box','sphere','cylinder','cone','torus','icosahedron'] as const
 type Vec3 = [number,number,number]
 type Part = {shape:typeof shapes[number]; position?:Vec3; rotation?:Vec3; size?:number|Vec3; color?:string; label?:string}
-export type SceneSpec = {preset:'solar'|'knot'} | {objects:Part[]; links?:[number,number][]; spin?:boolean}
+const presets = ['solar','knot','cube-section','octahedron','cube-tetrahedron','square-overlap'] as const
+export type SceneSpec = {preset:typeof presets[number]} | {objects:Part[]; links?:[number,number][]; spin?:boolean}
 type Result = {ok:true; scene:SceneSpec} | {ok:false; error:string}
 
 const record = (v:unknown): v is Record<string,unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -21,9 +22,10 @@ export function parseScene(body:string): Result | null {
   const spec = parsed.value
   if (!record(spec)) return fail('请用一个 JSON 对象，几何体写在 objects 数组中')
   if ('preset' in spec) {
-    if (spec.preset !== 'solar' && spec.preset !== 'knot') return fail('preset 只支持 solar 或 knot，其他场景使用 objects')
+    const preset = presets.find(name => name === spec.preset)
+    if (!preset) return fail('preset 只支持 '+presets.join('、')+'，其他场景使用 objects')
     if (Object.keys(spec).length !== 1) return fail('预设只填写 preset，定制场景使用 objects 或 DSH3D.show')
-    return {ok:true,scene:{preset:spec.preset}}
+    return {ok:true,scene:{preset}}
   }
   const {objects,links,spin} = spec
   if (!Array.isArray(objects) || !objects.length || objects.length > 80) return fail('objects 需要 1–80 个几何体')

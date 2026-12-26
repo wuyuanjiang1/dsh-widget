@@ -2,17 +2,15 @@
  * state / computed / bind：让原语图能交互。
  *
  *  - state: 用户可见、可改的变量（0/1 开关、数值滑块、枚举选择）。由 controls 渲染成控件。
- *  - computed: 依赖 state 的派生值，用受限表达式（复用 protocol.ts 的 compileExprDiag，另支持条件/下标）。
+ *  - computed: 依赖 state 的派生值，用支持条件和下标的受限表达式。
  *  - bind: 原语上的 bind:"name" → 该原语的显示值跟随 state[name] 或 computed[name]。
  *    对 line/path：值=1 时高亮（stroke 变 primary），值=0 时灰。
  *    对 circle/rect/polygon：值=1 填充 primary，值=0 不填充。
  *    对 text：显示该值的文字。
  *    对 g：值=1 时整组高亮。
  *
- * 安全：表达式不跑 JS；state 初值经校验；controls 只认 switch/slider/select 三种。
+ * 安全：表达式不跑 JS，state 初值经校验，controls 只认 switch/slider/select/buttons。
  */
-
-import { compileExprDiag } from './protocol.ts'
 
 export type Control =
   | { kind: 'switch'; id: string; label?: string; value: 0 | 1 }
@@ -35,8 +33,8 @@ export function validateState(raw: unknown): StateResult {
   for (const k of Object.keys(o)) if (!['controls', 'computed'].includes(k)) return fail(`state: 未知字段 "${k}"`)
   const controls: Control[] = []
   const ids = new Set<string>()
-  const ocontrols = o.controls ?? []
-  if (!Array.isArray(o.controls === undefined ? [] : o.controls) || (o.controls !== undefined && !Array.isArray(o.controls))) return fail('state.controls 需要数组')
+  const ocontrols = o.controls === undefined ? [] : o.controls
+  if (!Array.isArray(ocontrols)) return fail('state.controls 需要数组')
   if (ocontrols.length > 12) return fail('controls 最多 12 个')
   for (let i = 0; i < ocontrols.length; i++) {
     const c = ocontrols[i]; if (typeof c !== 'object' || c === null) return fail(`controls[${i}] 不是对象`)
@@ -49,7 +47,7 @@ export function validateState(raw: unknown): StateResult {
       : kind === 'slider' ? ['id', 'kind', 'label', 'value', 'min', 'max', 'step']
       : kind === 'select' ? ['id', 'kind', 'label', 'value', 'options']
       : kind === 'buttons' ? ['id', 'kind', 'label', 'value', 'options', 'columns'] : null
-    if (allowed === null) return fail(`controls[${i}].kind 必须是 switch/slider/select`)
+    if (allowed === null) return fail(`controls[${i}].kind 必须是 switch/slider/select/buttons`)
     for (const k of Object.keys(r)) if (!allowed.includes(k)) return fail(`controls[${i}]: 未知字段 "${k}"`)
     if (kind === 'switch') { if (r.value !== 0 && r.value !== 1) return fail(`controls[${i}].value 必须是 0/1`); controls.push({ kind, id, label, value: r.value }) }
     else if (kind === 'slider') {
@@ -79,7 +77,7 @@ export function validateState(raw: unknown): StateResult {
       if (!opts.some((o) => o.value === r.value)) return fail(`controls[${i}].value 必须是 options[].value 之一`)
       const columns = r.columns === undefined ? 4 : r.columns
       if (typeof columns !== 'number' || !Number.isInteger(columns) || columns < 1 || columns > 6) return fail(`controls[${i}].columns 需要 1–6`)
-      controls.push({ kind, id, label, value: r.value as number | string, options: opts, columns })
+      controls.push({ kind:'buttons', id, label, value: r.value as number | string, options: opts, columns })
     }
   }
   const computed: Computed[] = []
@@ -105,7 +103,8 @@ export function validateState(raw: unknown): StateResult {
  * 比 compileExpr 多两样：三元 `c ? a : b` 和下标 `name[idx]`。
  * 仍是递归下降、白名单、不跑 JS。
  */
-export type CondExpr = { ok: true; fn: (vars: Record<string, number>) => number | null } | { ok: false; reason: string }
+type StateValues = Record<string, number | string | number[]>
+export type CondExpr = { ok: true; fn: (vars: StateValues) => number | null } | { ok: false; reason: string }
 
 export function compileCond(expr: string, names: string[]): CondExpr {
   const FN: Record<string, (n: number) => number> = { sin: Math.sin, cos: Math.cos, tan: Math.tan, sqrt: Math.sqrt, abs: Math.abs, exp: Math.exp, log: Math.log, ln: Math.log, floor: Math.floor, ceil: Math.ceil, round: Math.round }
@@ -161,13 +160,12 @@ export function compileCond(expr: string, names: string[]): CondExpr {
       }
     }
   }
-  const namesSet = names
   return { ok: true, fn: (vars) => evalN(root, vars) }
 }
 
 /** 求值整个 state 层：controls 当前值 → computed 依赖图拓扑求值。返回所有变量值。 */
-export function evalState(state: StateSpec, controlValues: Record<string, number | string>, arrays: Record<string, number[]> = {}): { values: Record<string, number | string>; errors: string[] } {
-  const values: Record<string, number | string> = { ...arrays }
+export function evalState(state: StateSpec, controlValues: Record<string, number | string>, arrays: Record<string, number[]> = {}): { values: StateValues; errors: string[] } {
+  const values: StateValues = { ...arrays }
   const errors: string[] = []
   for (const c of state.controls) values[c.id] = controlValues[c.id] ?? c.value
   // computed 拓扑：按引用顺序迭代直到稳定（最多 N 轮）

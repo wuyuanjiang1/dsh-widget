@@ -9,17 +9,15 @@
  *  - 子会话（subagent）不介入：它的输出不直接给用户。
  *  - 回合被取消时不 steer。
  *
- * 宿主只做静态校验。program.src 在此处始终是数据，执行和运行时错误处理交给客户端。
+ * 围栏修复只做静态校验。program.src 在此处始终是数据，执行和运行时错误处理交给客户端。
  */
 import { createHash } from 'node:crypto'
 import { validateWidget } from '../shared/protocol.ts'
-import { validateGraph } from '../shared/graph.ts'
+import { FENCE_TYPES, validateGraphInput } from '../shared/render.ts'
 import { validatePrims } from '../shared/prims.ts'
 import { validateProgram } from '../shared/program.ts'
 import { parseFirstJson } from '../shared/loose-json.ts'
 import { parseScene } from '../shared/scene.ts'
-
-const TYPES = new Set(['math', 'circuit', 'plot', 'card', 'graph', 'prims', 'program'])
 
 export type FenceFailure = { index: number; fingerprint: string; type: string; detail: string; excerpt: string }
 
@@ -59,9 +57,9 @@ export function validateFenceBody(body: string): { ok: true; type: string } | { 
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return { ok: false, type: '?', detail: '根节点必须是对象' }
   const type = (parsed as { type?: unknown }).type
   if (typeof type !== 'string') return { ok: false, type: '?', detail: '缺少 type 字段' }
-  if (!TYPES.has(type)) return { ok: false, type, detail: `未知 type "${type}"（支持 ${[...TYPES].join(' / ')}）` }
+  if (!FENCE_TYPES.has(type)) return { ok: false, type, detail: `未知 type "${type}"（支持 ${[...FENCE_TYPES].join(' / ')}）` }
   const result = type === 'program' ? validateProgram(parsed)
-    : type === 'graph' ? validateGraph(parsed)
+    : type === 'graph' || type === 'mindmap' ? validateGraphInput(parsed)
     : type === 'prims' ? validatePrims((parsed as { items?: unknown }).items ?? [])
     : validateWidget(parsed)
   if (!result.ok) return { ok: false, type, detail: result.error }
@@ -101,7 +99,7 @@ export function buildCorrection(failures: readonly FenceFailure[]): string {
     '',
     list,
     '',
-    ...failures.some(f=>f.type==='widget-3d') ? ['widget-3d 用 {"preset":"solar"}、{"preset":"knot"} 或包含 objects 的 JSON。links 从 0 编号。'] : [],
-    '普通 widget 的 type 使用 math/circuit/plot/card/graph/prims/program。program.src 返回图元数组。',
+    ...failures.some(f=>f.type==='widget-3d') ? ['widget-3d 用 {"preset":"solar"}、{"preset":"knot"}、{"preset":"cube-section"}、{"preset":"octahedron"}、{"preset":"cube-tetrahedron"}、{"preset":"square-overlap"} 或包含 objects 的 JSON。links 从 0 编号。'] : [],
+    '普通 widget 的 type 使用 math/circuit/plot/sine/damping/binary-search/hanoi/card/graph/mindmap/prims/program。program.src 返回图元数组。',
   ].join('\n')
 }

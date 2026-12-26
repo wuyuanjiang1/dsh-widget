@@ -1,4 +1,7 @@
 // Bundled as a separate inline script inside the existing opaque-origin 3D iframe.
+import {octahedron,cubeTetrahedron,squareOverlap} from './geometry-lessons.js'
+import {cubeSection} from './cube-section.js'
+
 const T = window.THREE
 const tau = 2 * Math.PI
 const palette = ['#3982ed','#f59d40','#17ab91','#a176dd','#e65c7d','#6bbcdc']
@@ -58,7 +61,19 @@ function solar() {
   const model = new T.Group()
   const sunlight = new T.PointLight(0xffecd0,18)
   const sun = ball(.47,new T.MeshBasicMaterial({color:0xffd578}))
-  const earth = ball(.22,solid('#2780ee'))
+  const tilt = T.MathUtils.degToRad(23.44)
+  const earth = new T.Group()
+  earth.name='earth-axis'
+  earth.rotation.z=-tilt
+  earth.scale.setScalar(1.3)
+  const world = ball(.31,new T.MeshLambertMaterial({color:'#3489fb'}))
+  const gold = new T.MeshBasicMaterial({color:'#ffda7d'})
+  const axis = new T.Mesh(new T.CylinderGeometry(.012,.012,1.18,10),gold)
+  const pole = ball(.041,gold)
+  pole.position.y=.59
+  const equator = new T.Mesh(new T.TorusGeometry(.311,.007,8,80),new T.MeshBasicMaterial({color:'#bae2ff'}))
+  equator.rotation.x=Math.PI/2
+  earth.add(world,axis,pole,equator)
   const moon = ball(.093,solid('#d8e1f3'))
   const orbit = (radius,color) => {
     const geometry = new T.RingGeometry(radius-.014,radius+.014,192)
@@ -79,15 +94,57 @@ function solar() {
   const halo = new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(glow),depthWrite:false,blending:T.AdditiveBlending}))
   halo.scale.setScalar(2.55)
   model.add(sun,halo,sunlight,system,year)
+  const period=365.256
+  let north,south,buttons
+  function setup({host,el,seek}) {
+    const panel=el(host,'div','','d3-lesson')
+    const row=el(panel,'div','','d3-tabs')
+    buttons=['春分','夏至','秋分','冬至'].map((name,i)=>{
+      const b=el(row,'button',name)
+      b.onclick=()=>seek(i*period/40)
+      return b
+    })
+    el(row,'span','地轴倾角 23.44° · 金点指向北极')
+    const info=el(panel,'div','','d3-daylight')
+    function daylight(latitude) {
+      const row=el(info,'div','','d3-hours')
+      const label=el(row,'span')
+      label.setAttribute('data-widget-label',latitude)
+      const track=el(row,'div','','d3-hours-track')
+      track.setAttribute('aria-hidden','true')
+      const fill=el(track,'div')
+      return hours=>{
+        const text=latitude+' 40° 昼长 '+hours.toFixed(1)+' h'
+        if (label.textContent===text) return
+        label.textContent=text
+        fill.style.width=(hours/24*100).toFixed(1)+'%'
+      }
+    }
+    north=daylight('北纬')
+    south=daylight('南纬')
+    el(info,'small','理想昼长 · 忽略大气折射')
+  }
   // The moon inherits the Earth's translation, never its axial spin.
   function animate(t) {
     const days = t*10
-    const a = tau*days/365.256, b = tau*days/27.322 + .8
-    system.position.set(2.5*Math.cos(a),0,-2.5*Math.sin(a))
+    // Northern vernal equinox at day zero. Earth's north pole always points
+    // toward +X and +Y, so the Sun is on the north side at the June solstice.
+    const a = tau*days/period, b = tau*days/27.322 + .8
+    system.position.set(-2.5*Math.sin(a),0,-2.5*Math.cos(a))
     moon.position.set(.65*Math.cos(b),0,-.65*Math.sin(b))
+    if (buttons) {
+      const declination=Math.asin(Math.sin(tilt)*Math.sin(a))
+      const hours=24/Math.PI*Math.acos(-Math.tan(T.MathUtils.degToRad(40))*Math.tan(declination))
+      north(hours)
+      south(24-hours)
+      buttons.forEach((btn,i)=>{
+        const active=String(Math.cos(a-i*tau/4)>.99996)
+        if (btn.getAttribute('aria-pressed')!==active) btn.setAttribute('aria-pressed',active)
+      })
+    }
     return days.toFixed(1)+' 天'
   }
-  return {model,animate,orbits:[year,month],autoplay:true,legend:new Map([['太阳','#ffc35b'],['地球','#428ef5'],['月球','#c5ccda']])}
+  return {model,animate,setup,orbits:[year,month],autoplay:true,legend:new Map([['太阳','#ffc35b'],['地球','#428ef5'],['月球','#c5ccda']])}
 }
 
 const style = `
@@ -103,6 +160,25 @@ const style = `
 .d3-controls [aria-pressed=true]{background:var(--ink);color:light-dark(white,#202020)}
 .d3-controls button:disabled{opacity:.4;cursor:default}
 .d3-controls small{color:var(--muted);font-size:12px}
+.d3-lesson{padding:12px 16px;display:grid;gap:10px;font-size:13px}
+.d3-tabs,.d3-slice,.d3-daylight{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.d3-tabs button{padding:4px 10px}
+.d3-tabs button[aria-pressed=true]{background:var(--ink);color:light-dark(white,#202020)}
+.d3-tabs span,.d3-daylight small{color:var(--muted);font-size:12px}
+.d3-daylight{column-gap:18px;font-variant-numeric:tabular-nums}
+.d3-hours{display:flex;gap:8px;align-items:center;flex:1 1 196px}
+.d3-hours span{min-width:124px}
+.d3-hours-track{border-radius:4px;height:7px;flex:1;background:#32466b;overflow:hidden}
+.d3-hours-track div{height:100%;background:#f2b441}
+.d3-slice input{flex:1;min-width:90px;margin:0}
+.d3-slice output{min-width:130px;text-align:right}
+.d3-tabs strong{margin-left:auto;color:var(--accent)}
+@media(max-width:480px){
+  .d3-tabs{gap:5px}
+  .d3-tabs button{padding:4px 7px}
+  .d3-lesson{padding:10px}
+  .d3-daylight{column-gap:10px}
+}
 @media(max-width:420px){
   .d3-controls{display:grid;grid-template-columns:1fr 1.5fr 1fr .8fr .8fr 1fr;gap:5px;padding:10px 8px}
   .d3-controls button,.d3-controls select{min-width:0;padding:5px 2px}
@@ -111,11 +187,12 @@ const style = `
 @media(max-width:269px){.d3-controls{grid-template-columns:repeat(3,1fr)}}
 `
 
-function mount({model,animate,orbits,autoplay=false,legend=new Map()}) {
+function mount(options) {
   if (!document.body) {
-    addEventListener('DOMContentLoaded',()=>mount({model,animate,orbits,autoplay,legend}),{once:true})
+    addEventListener('DOMContentLoaded',()=>mount(options),{once:true})
     return
   }
+  const {model,animate,orbits,autoplay=false,legend=new Map(),setup,frame:cubeFrame}=options
   if (document.querySelector('.d3-stage')) throw Error('每张演示只调用一次 DSH3D.show')
   const el = (container,tag,text='',cls='') => {
     const item=document.createElement(tag)
@@ -158,7 +235,9 @@ function mount({model,animate,orbits,autoplay=false,legend=new Map()}) {
     item.append(name)
   }
   const days = orbits && el(labels,'output')
-  const bar = el(host,'div','','d3-controls')
+  if (days) days.setAttribute('data-widget-label','公转时间')
+  const bar = document.createElement('div')
+  bar.className='d3-controls'
   const action = (name,fn) => {
     const button=el(bar,'button',name)
     button.onclick=fn
@@ -169,7 +248,7 @@ function mount({model,animate,orbits,autoplay=false,legend=new Map()}) {
   function pose() {
     if (animate) {
       const result=animate(elapsed)
-      if (days) days.value=result
+      if (days && days.value!==result) days.value=result
     } else pivot.rotation.y=elapsed*.55
   }
   pose()
@@ -179,7 +258,7 @@ function mount({model,animate,orbits,autoplay=false,legend=new Map()}) {
   // Estimate the enclosing sphere from actual vertices: a box diagonal wastes
   // most of the available height for spheres, coils and flattened assemblies.
   const point = new T.Vector3()
-  let radius = orbits ? 3.35 : .001
+  let radius = orbits ? 3.25 : .001
   if (!orbits) model.traverse(part=>{
     const positions = part.geometry?.attributes?.position
     if (!positions) return
@@ -193,8 +272,11 @@ function mount({model,animate,orbits,autoplay=false,legend=new Map()}) {
     }
   })
   centered.position.copy(center).negate()
-  const eye = (orbits ? new T.Vector3(0,.86,1) : new T.Vector3(.4,.28,1)).normalize()
-  camera.position.copy(eye).multiplyScalar(radius*3.65)
+  const eye = new T.Vector3(...(options.eye ?? (orbits ? [0,.86,1] : [.4,.28,1]))).normalize()
+  // An animated custom model may open up beyond its first pose. Reserve
+  // headroom once, without sampling user callbacks or refitting each frame.
+  const extent = options.extent ?? (animate && !orbits ? radius * 4/3 : radius)
+  camera.position.copy(eye).multiplyScalar(extent*3.65)
   camera.near=radius*.02
   camera.far=radius*40
   controls.update()
@@ -204,13 +286,18 @@ function mount({model,animate,orbits,autoplay=false,legend=new Map()}) {
     if (!w || !h) return
     renderer.setSize(w,h)
     camera.aspect=w/h
-    camera.zoom=Math.min(1,camera.aspect)*zoom
+    camera.zoom=Math.min(1,camera.aspect)*zoom*(orbits?1.10:1)
     camera.updateProjectionMatrix()
     draw()
   }
   function tick(t) {
     frame=null
     if (!playing) return
+    // Planetary motion needs no more than 30 redraws/s, even on a 120 Hz screen.
+    if (orbits && last!==null && t-last<32) {
+      frame=requestAnimationFrame(tick)
+      return
+    }
     if (last!==null) elapsed+=Math.min(.1,Math.max(0,(t-last)/1000))*Number(speed.value)
     last=t
     pose()
@@ -230,10 +317,12 @@ function mount({model,animate,orbits,autoplay=false,legend=new Map()}) {
   for (const k of [.5,1,2,4]) el(speed,'option',k+'×').value=k
   speed.value='1'
   speed.onchange=()=>{last=null}
-  const toggle=action(orbits?'轨道':'线框',()=>switchMode(toggle.getAttribute('aria-pressed')!=='true'))
+  const toggle=action(orbits?'轨道':cubeFrame?'外框':'线框',()=>switchMode(toggle.getAttribute('aria-pressed')!=='true'))
+  toggle.setAttribute('data-widget-label',toggle.textContent)
   function switchMode(active) {
     toggle.setAttribute('aria-pressed',String(active))
     if (orbits) for (const track of orbits) track.visible=active
+    else if (cubeFrame) cubeFrame.visible=active
     else model.traverse(part=>{
       if (!part.isMesh) return
       for (const material of [part.material].flat()) material.wireframe=active
@@ -250,18 +339,32 @@ function mount({model,animate,orbits,autoplay=false,legend=new Map()}) {
   smaller.setAttribute('aria-label','缩小视图')
   const larger=action('+',()=>setZoom(zoom+.25))
   larger.setAttribute('aria-label','放大视图')
+  function view(direction) {
+    camera.position.fromArray(direction).setLength(extent*3.65)
+    controls.update()
+    draw()
+  }
+  const resetLesson=setup?.({host,el,draw,view,seek:t=>{
+    elapsed=t
+    playback(false)
+    pose()
+    draw()
+  }})
+  host.append(bar)
   action('复位',()=>{
     elapsed=0
     speed.value='1'
     pose()
     controls.reset()
-    switchMode(!!orbits)
+    resetLesson?.()
+    switchMode(!!(orbits||cubeFrame))
     setZoom(1)
     playback(autoplay)
   })
   el(bar,'small',orbits?'圆轨道示意 · 大小与距离非等比':'拖动旋转视角')
-  toggle.setAttribute('aria-pressed',String(!!orbits))
+  toggle.setAttribute('aria-pressed',String(!!(orbits||cubeFrame)))
   controls.addEventListener('change',draw)
+  if (orbits) pose()
   new ResizeObserver(resize).observe(stage)
   resize()
   playback(autoplay)
@@ -269,7 +372,12 @@ function mount({model,animate,orbits,autoplay=false,legend=new Map()}) {
 
 window.DSH3D = {
   render(spec) {
-    mount(spec.preset==='solar' ? solar() : spec.preset==='knot' ? knot() : assemble(spec))
+    const presets=new Map([
+      ['solar',solar], ['knot',knot], ['cube-section',cubeSection],
+      ['octahedron',octahedron], ['cube-tetrahedron',cubeTetrahedron], ['square-overlap',squareOverlap],
+    ])
+    const preset=presets.get(spec.preset)
+    mount(preset ? preset(T) : assemble(spec))
   },
   show(model, animate) {
     if (!model?.isObject3D) throw Error('DSH3D.show 需要 THREE.Group 或 Mesh')

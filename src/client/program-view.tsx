@@ -8,6 +8,7 @@
  */
 import { createElement as h, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import type { Program } from '../shared/program.ts'
+import { plotNumber as fmt } from '../shared/protocol.ts'
 import type { Prim } from '../shared/prims.ts'
 import { validatePrimsPartial } from '../shared/prims.ts'
 import { validateState, type Control } from '../shared/state.ts'
@@ -15,10 +16,9 @@ import { getSharedSandbox, type RunResult } from './sandbox.ts'
 import { cacheGet, cacheSet } from './program-cache.ts'
 import { PrimView } from './prim-view.tsx'
 import { BUILD_TAG } from './build-tag.ts'
+import { useSelection } from './use-selection.ts'
 
 function Tag() { return h('div', { className: 'wt-tag' }, `widget ${BUILD_TAG}`) }
-
-const fmt = (n: number): string => (Number.isInteger(n) ? String(n) : n.toFixed(2))
 
 type Parsed = { ok: true; prims: Prim[]; dropped?: { index: number; error: string }[] } | { ok: false; reason: string }
 
@@ -50,12 +50,12 @@ export function ProgramView({ spec }: { spec: Program }) {
   const [err, setErr] = useState<string | null>(null)
   const [dropped, setDropped] = useState<{ index: number; error: string }[] | null>(null)
   const [busy, setBusy] = useState(true)
-  const [pv, setPv] = useState<Record<string, number>>(() => Object.fromEntries(spec.params.map((p) => [p.name, p.value])))
+  const [pv, setPv] = useSelection<Record<string, number>>('params', () => Object.fromEntries(spec.params.map((p) => [p.name, p.value])))
 
   const stateSpec = useMemo(() => (spec.state === undefined ? undefined : validateState(spec.state)), [spec.state])
   const controls: Control[] = stateSpec?.ok === true ? stateSpec.spec.controls : NO_CONTROLS
   const stateError = stateSpec !== undefined && stateSpec.ok === false ? stateSpec.error : null
-  const [ctrl, setCtrl] = useState<Record<string, number | string>>(() => Object.fromEntries(controls.map((c) => [c.id, c.value])))
+  const [ctrl, setCtrl] = useSelection<Record<string, number | string>>('controls', () => Object.fromEntries(controls.map((c) => [c.id, c.value])))
 
   const values = useMemo(() => {
     const v: Record<string, number | string> = { ...pv }

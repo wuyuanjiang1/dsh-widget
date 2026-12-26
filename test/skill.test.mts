@@ -41,7 +41,9 @@ for (const [, body] of examples) {
     }
   }
 }
-t('Skill 覆盖七种普通 widget', types.size === 7)
+for (const type of ['graph','prims','program','binary-search','damping','sine','plot','math','circuit','card']) {
+  t('Skill 包含有效示例 '+type,types.has(type))
+}
 t('LF 正常解析', a.ok && a.description.includes('widget'), a.description.slice(0, 40))
 
 const b = parseSkillFile(crlf)
