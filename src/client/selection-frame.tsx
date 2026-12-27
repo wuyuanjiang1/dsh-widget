@@ -1,6 +1,6 @@
 import React, { Component, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { marker, type Revision } from '../shared/revision.ts'
-import { fingerprint, newToken, revisionSlot, selectionsFor, type Selections, type Snapshot } from './selection-store.ts'
+import { fingerprint, newToken, revisionSlot, selectionsFor, Selections, type Snapshot } from './selection-store.ts'
 import { SelectionContext, type Selection } from './use-selection.ts'
 import { StateBar } from './state-bar.tsx'
 import type { SelectionSpec, Values } from './selection-spec.ts'
@@ -12,9 +12,10 @@ export type CardBinding = {
   appendToDraft?:(text:string)=>boolean
   update?:Revision
   updatable:boolean
+  temporary?:boolean
 }
 
-type FrameProps={binding:CardBinding; spec:SelectionSpec; children:ReactNode}
+type FrameProps={width?:number; binding:CardBinding; spec:SelectionSpec; children:ReactNode}
 type ActiveProps=FrameProps & {store:Selections; address:string; saved:Snapshot}
 
 function reloadTarget(session:string,ref:string) {
@@ -35,7 +36,7 @@ class Trial extends Component<{children:ReactNode; done:(ok:boolean)=>void}> {
     if (!node) return
     const confirm=()=>{
       if (!node.isConnected) return
-      const content=node.querySelector('.wt-chart path.curve[d]:not([d=""]), .wt-search .wt-array button, .wt-hanoi svg, .wtm .wtm-root')
+      const content=node.querySelector('.wt-chart path.curve[d]:not([d=""]), .wt-search .wt-array button, .wt-hanoi svg[role="img"], .wt-pinout button[data-pin], .wt-flow button[data-station], .wtm .wtm-root')
       this.props.done(!!content && !node.querySelector('.wt-diag'))
     }
     const timeout=setTimeout(()=>this.props.done(false),3000)
@@ -49,17 +50,19 @@ class Trial extends Component<{children:ReactNode; done:(ok:boolean)=>void}> {
   }
   cancel?:()=>void
   componentWillUnmount() { this.cancel?.() }
-  render() { return this.state.failed ? null : <div ref={this.el} hidden aria-hidden="true">{this.props.children}</div> }
+  render() { return this.state.failed ? null : <div ref={this.el} hidden data-wt-trial="" aria-hidden="true">{this.props.children}</div> }
 }
 
 // Each release writes one version. A keyboard burst or a non-pointer change is
 // coalesced too. The latest uncommitted edit survives a row → tail handoff.
-function LiveSelection({binding,spec,children,store,address,saved}:ActiveProps) {
+function LiveSelection({binding,spec,children,store,address,saved,width}:ActiveProps) {
   const [open,setOpen]=useState(false)
   const [notice,setNotice]=useState('')
   const [draft,setDraft]=useState('')
   const [conflict,setConflict]=useState<Values|null>(null)
   const [display,setDisplay]=useState(()=>spec.restore(saved.values))
+  const showLive=useRef(false)
+  useLayoutEffect(()=>{showLive.current=open},[open])
   const [epoch,setEpoch]=useState(0)
   const live=useRef({saved,values:display,dirty:false,dragging:false,owner:Symbol(),timer:undefined as ReturnType<typeof setTimeout>|undefined})
   const state=live.current
@@ -107,9 +110,14 @@ function LiveSelection({binding,spec,children,store,address,saved}:ActiveProps) 
   }
   const port=useMemo<Selection>(()=>({
     initial:state.values,
+    baseline:display.baseline,
     onShare(callback) {
       pause.current=callback
       return ()=>{if (pause.current===callback) pause.current=undefined}
+    },
+    preview(name,value) {
+      state.values={...state.values,[name]:value}
+      if (showLive.current) setDisplay(state.values)
     },
     change(name,value) {
       if (!store.busy(address,state.owner,true)) {
@@ -118,6 +126,7 @@ function LiveSelection({binding,spec,children,store,address,saved}:ActiveProps) 
         return
       }
       state.values={...state.values,[name]:value}
+      if (showLive.current) setDisplay(state.values)
       state.dirty=true
       watch()
       setNotice('')
@@ -126,7 +135,7 @@ function LiveSelection({binding,spec,children,store,address,saved}:ActiveProps) 
       clearTimeout(state.timer)
       if (!state.dragging) state.timer=setTimeout(flush,200)
     },
-  }),[epoch])
+  }),[epoch,display.baseline])
   useLayoutEffect(()=>{
     if (state.saved===saved) return
     // A second surface changed this card. Remount the controls only for
@@ -159,7 +168,7 @@ function LiveSelection({binding,spec,children,store,address,saved}:ActiveProps) 
     if (!current) {setNotice('状态已变化，请重新查看。');return}
     const reading=describe(state.values)
     let text=reading
-    if (binding.updatable) {
+    if (binding.updatable && !binding.temporary) {
       const token=newToken()
       const grant=store.share(address,current,binding.id,token)
       if (!grant) {setNotice('状态已变化，请重新查看。');return}
@@ -178,8 +187,16 @@ function LiveSelection({binding,spec,children,store,address,saved}:ActiveProps) 
     }
   }
   const changed=saved.version>1 || !!saved.token
-  return <div className="wt-selection" data-wt-current={fingerprint([session,address])}>
-    <div onPointerDownCapture={e=>{
+  const pinned=state.values.baseline!==undefined
+  function compare() {
+    if (!spec.capture || conflict) return
+    const next=pinned?undefined:spec.capture(state.values)
+    if (!pinned && next===undefined) return
+    port.change('baseline',next)
+    flush()
+  }
+  return <div className="wt-selection" style={width ? {maxWidth:width} : undefined} data-wt-current={binding.temporary?undefined:fingerprint([session,address])}>
+    <div className="wt-content" onPointerDownCapture={e=>{
       if ((e.target as Element).closest('input[type="range"],svg[role="slider"]')) {
         clearTimeout(state.timer)
         state.dragging=true
@@ -188,51 +205,58 @@ function LiveSelection({binding,spec,children,store,address,saved}:ActiveProps) 
     }}>
       <SelectionContext.Provider key={epoch} value={port}>{children}</SelectionContext.Provider>
     </div>
-    <StateBar open={open} toggle={toggle} ask={ask}>
-      {saved.previous && <button type="button" onClick={()=>{
-        cancel()
-        if (store.undo(address,state.saved)) window.requestAnimationFrame?.(()=>reloadTarget(session,address))
-        else setNotice('未能撤销，请检查本地存储或稍后再试。')
-      }}>撤销更新</button>}
-    </StateBar>
-    {conflict && <div className="wt-state-info" role="status">
-      这张图已在别处更改。刚才未保存的读数为 {describe(conflict)}
-      <div className="wt-state-bar">
-        <button type="button" onClick={()=>{
-          if (store.save(address,state.saved,conflict)) setConflict(null)
-        }}>采用刚才的读数</button>
-        <button type="button" onClick={()=>setConflict(null)}>保留当前图</button>
-      </div>
-    </div>}
-    {open && <div className="wt-state-info">
-      <div>{describe(state.dirty?state.values:state.saved===saved ? state.values : display)}</div>
-      <div className="wt-state-bar">
-        <span>版本 {saved.version} · {store.persistent(address)?'仅保存在本机会话':'仅在当前窗口保留'}</span>
-        <button type="button" disabled={!changed && !state.dirty} onClick={()=>{
+    <div className="wt-footer">
+      <StateBar open={open} toggle={toggle} ask={ask}>
+        {saved.previous && <button type="button" onClick={()=>{
           cancel()
-          const wasInitial=state.saved.version===1
-          if (store.clear(address,state.saved)) {
-            if (wasInitial) {state.values=spec.restore({});setDisplay(state.values);setEpoch(n=>n+1)}
-            setDraft('');setConflict(null);setNotice('已清空，恢复最初的图。')
-          } else setNotice('未能清空，请检查本地存储或稍后再试。')
-        }}>清空本图记录</button>
-      </div>
-      {draft && <><div className="wt-state-copy" tabIndex={0}>{draft}</div>
-        <button type="button" onClick={async()=>{
-          try {await navigator.clipboard.writeText(draft);setNotice('已复制，可粘贴到输入框。')}
-          catch {setNotice('请选中上面的内容手动复制。')}
-        }}>复制内容</button></>}
-    </div>}
-    {notice && <div className="wt-state-notice" role="status">{notice}</div>}
-    {!store.persistent(address) && changed &&
-      <div className="wt-state-notice" role="status">无法写入本地存储。此窗口仍可操作，重开后可能恢复旧值。</div>}
+          if (store.undo(address,state.saved)) window.requestAnimationFrame?.(()=>reloadTarget(session,address))
+          else setNotice('未能撤销，请检查本地存储或稍后再试。')
+        }}>撤销更新</button>}
+      </StateBar>
+      {conflict && <div className="wt-state-info" role="status">
+        这张图已在别处更改。刚才未保存的读数为 {describe(conflict)}
+        <div className="wt-state-bar">
+          <button type="button" onClick={()=>{
+            if (store.save(address,state.saved,conflict)) setConflict(null)
+          }}>采用刚才的读数</button>
+          <button type="button" onClick={()=>setConflict(null)}>保留当前图</button>
+        </div>
+      </div>}
+      {open && <div className="wt-state-info">
+        <div className="wt-state-readings" data-reserve={spec.reserve && spec.reserve+(pinned?spec.pinnedReserve??'':'')}>
+          <span>{spec.describe(state.dirty?state.values:state.saved===saved ? state.values : display)}</span>
+        </div>
+        <div className="wt-state-bar">
+          <span>{binding.temporary?'临时读数，重新打开会清零':store.persistent(address)?'仅保存在本机会话':'仅在当前窗口保留'}</span>
+          {spec.capture && <button type="button" className="wt-baseline" disabled={!!conflict}
+            title={pinned?'恢复默认参考曲线':'锁定当前参数，继续拖动滑块比较两次结果'}
+            onClick={compare}>{pinned?'清除对照':'设为对照'}</button>}
+          {!binding.temporary && <button type="button" className="wt-clear" disabled={!changed && !state.dirty} onClick={()=>{
+            cancel()
+            const wasInitial=state.saved.version===1
+            if (store.clear(address,state.saved)) {
+              if (wasInitial) {state.values=spec.restore({});setDisplay(state.values);setEpoch(n=>n+1)}
+              setDraft('');setConflict(null);setNotice('已清空，恢复最初的图。')
+            } else setNotice('未能清空，请检查本地存储或稍后再试。')
+          }}>清空本图记录</button>}
+        </div>
+        {draft && <><div className="wt-state-copy" tabIndex={0}>{draft}</div>
+          <button type="button" onClick={async()=>{
+            try {await navigator.clipboard.writeText(draft);setNotice('已复制，可粘贴到输入框。')}
+            catch {setNotice('请选中上面的内容手动复制。')}
+          }}>复制内容</button></>}
+      </div>}
+      {notice && <div className="wt-state-notice" role="status">{notice}</div>}
+      {!binding.temporary && !store.persistent(address) && changed &&
+        <div className="wt-state-notice" role="status">无法写入本地存储。此窗口仍可操作，重开后可能恢复旧值。</div>}
+    </div>
   </div>
 }
 
-export function SelectionFrame({binding,spec,children}:FrameProps) {
+export function SelectionFrame({binding,spec,children,width}:FrameProps) {
   const {sessionId,id,source,update}=binding
   const slot=revisionSlot(source,id,update)
-  const store=selectionsFor(sessionId)
+  const store=useMemo(()=>binding.temporary?new Selections(null):selectionsFor(sessionId),[sessionId,binding.temporary])
   const base=useMemo(()=>fingerprint([source,id]),[source,id])
   const address=useSyncExternalStore(store.subscribe,()=>update ? store.locate(id,update,slot) : base)
   const saved=useSyncExternalStore(store.subscribe,()=>store.get(address))
@@ -240,7 +264,7 @@ export function SelectionFrame({binding,spec,children}:FrameProps) {
   const [failure,setFailure]=useState('')
   const [missing,setMissing]=useState(false)
   if (saved.slot===slot) {
-    return <LiveSelection key={JSON.stringify([sessionId,address,slot])} {...{spec,binding,store,saved,address}}>{children}</LiveSelection>
+    return <LiveSelection key={JSON.stringify([sessionId,address,slot])} {...{spec,binding,store,saved,address,width}}>{children}</LiveSelection>
   }
   if (update && !failure && store.matches(address,update,id)) {
     if (editing) return <small role="status">正在调整原图，松手后检查更新。</small>

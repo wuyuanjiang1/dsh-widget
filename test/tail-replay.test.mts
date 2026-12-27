@@ -161,6 +161,15 @@ try {
   assert.equal(document.querySelectorAll('.stub-widget').length, 1, 'cos(x) body fence suppresses wave tail card, leaving damp')
   assert.equal(document.querySelectorAll('small').length, 3, 'body-replaced tool row stays collapsed while tail owns calls')
 
+  // A normalized flow tool receipt and the model's compact fence (omitted
+  // defaults and numeric IDs) are the same network. A changed rate is not.
+  const routing={type:'flow',mode:'line',stations:[{id:17,next:[8]},{id:43,next:[8]},{id:8}]}
+  const flows=[{card:makeReceipt('parcel','分拣',routing),calls:['f1']}]
+  await show({entries:flows,body:jsonFence(routing)})
+  assert.equal(document.querySelectorAll('.stub-widget').length,0)
+  await show({entries:flows,body:jsonFence({...routing,interval:2})})
+  assert.equal(document.querySelectorAll('.stub-widget').length,1)
+
   // Same for damping in body, both replaced -> no tail surfaces.
   await show({ entries, body: bodyWave + '\n\n' + jsonFence({ type: 'damping', ratio: '0.25', title: '另一标题' }), rows })
   assert.equal(document.querySelectorAll('.stub-widget').length, 0)

@@ -1,3 +1,4 @@
+import { CardHeader, ResetButton, StepButtons } from './card-ui.tsx'
 import React from 'react'
 import { useSelection } from './use-selection.ts'
 import type { BinarySearch } from '../shared/protocol.ts'
@@ -39,11 +40,14 @@ export function SearchView({spec}:{spec:BinarySearch}) {
   const retained=(i:number)=>probe<target?i>mid:i<mid
   const change=(value:number)=>{setTarget(value);setStep(0)}
   return <div className="wt-root wt-search">
-    <div className="wt-title">{spec.title||'二分查找'}</div>
+    <CardHeader icon="search" title={spec.title||'二分查找'}>
+      <ResetButton disabled={step===0 && target===spec.target} onReset={()=>change(spec.target)}/>
+    </CardHeader>
     <div className="wt-search-head">
       <span>查找 <strong>{target}</strong></span>
-      <span>候选 <strong>{candidates}</strong> / {values.length}</span>
+      <span>{candidates?'本轮候选':'剩余候选'} <strong>{candidates}</strong> / {values.length}</span>
       <span>第 <strong>{step+1}</strong> 次比较</span>
+      <span className="wt-hint">点击数字换目标 · 下标从 0 开始</span>
     </div>
     <div className="wt-array" style={{gridTemplateColumns:'repeat(auto-fit,minmax('+Math.max(33,12+8*Math.max(...values.map(n=>String(n).length)))+'px,1fr))'}}>
       {values.map((v,i)=>{
@@ -55,19 +59,14 @@ export function SearchView({spec}:{spec:BinarySearch}) {
         </button>
       })}
     </div>
-    <div className="wt-search-explain" aria-live="polite">
-      <strong>{probe} {found?'=':probe<target?'<':'>'} {target}</strong>
-      {found ? `找到目标，下标为 ${mid}（第 ${mid+1} 项）。` :
-        last ? '候选区间已空，目标不在数组中。' :
-        `排除中点和${probe<target?'左':'右'}侧，下一步只查高亮的 ${rest} 项。`}
-    </div>
-    <div className="wt-chart-foot">
-      <span>点击数字可以换目标 · 下标从 0 开始</span>
-      <div className="wt-row">
-        <button type="button" className="wt-link" onClick={()=>change(spec.target)} disabled={step===0 && target===spec.target}>复位</button>
-        <button type="button" className="wt-btn" disabled={!step} onClick={()=>setStep(step-1)}>上一步</button>
-        <button type="button" className="wt-btn wt-primary" onClick={()=>setStep(last?0:step+1)}>{last?'再看一次':'下一步'}</button>
+    <div className="wt-playback">
+      <div className="wt-search-explain" aria-live="polite">
+        <strong>{probe} {found?'=':probe<target?'<':'>'} {target}</strong>
+        {found ? `找到目标，下标为 ${mid}（第 ${mid+1} 项）。` :
+          last ? '候选区间已空，目标不在数组中。' :
+          `排除中点和${probe<target?'左':'右'}侧，下一步只查高亮的 ${rest} 项。`}
       </div>
+      <StepButtons first={!step} finished={last} repeat back={()=>setStep(step-1)} next={()=>setStep(last?0:step+1)}/>
     </div>
   </div>
 }

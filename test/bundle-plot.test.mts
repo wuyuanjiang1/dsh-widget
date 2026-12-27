@@ -1,4 +1,5 @@
 import { JSDOM } from 'jsdom'
+import assert from 'node:assert/strict'
 const dom = new JSDOM('<!doctype html><html><body><div class="md-code-block"><pre><code class="language-widget"></code></pre></div></body></html>', { pretendToBeVisual: true, runScripts: 'outside-only' })
 const w = dom.window as any
 for (const [k, v] of Object.entries({ window: w, document: w.document, HTMLElement: w.HTMLElement, Element: w.Element, Node: w.Node, MutationObserver: w.MutationObserver, getComputedStyle: w.getComputedStyle, requestAnimationFrame: (cb: any) => setTimeout(() => cb(Date.now()), 0) })) {
@@ -26,6 +27,7 @@ await new Promise(r => setTimeout(r, 400))
 const host = w.document.querySelector('.wt-host')
 console.log('mounted host:', !!host)
 const curve = host?.querySelector('path.curve')
+assert.match(curve?.getAttribute('d') ?? '', /^M.+L/, '构建产物没有绘制函数曲线')
 console.log('curve path:', curve ? curve.getAttribute('d')!.slice(0, 60) + '…' : 'MISSING')
 const texts = [...(host?.querySelectorAll('text') ?? [])].map((t: any) => t.textContent)
 console.log('texts:', texts.join(' | '))

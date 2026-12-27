@@ -14,34 +14,40 @@ export function fitDemo(shell:HTMLElement, preview:HTMLElement, frame:HTMLIFrame
   const seat=scroller?.querySelector<HTMLElement>(':scope > [data-composer-seat]')
   const bar=shell.querySelector<HTMLElement>('.wtd-bar')!
   const footer=shell.querySelector<HTMLElement>('.wtd-footer')
-  const open=()=>shell.matches(':popover-open')
-  let limit=0, maxHeight=0, width=0, expanded=false, panels=false
+  // Both the native pane and the popover have a known height, so a WebGL
+  // stage can grow to fill the workspace without stretching its controls.
+  const open=()=>shell.matches(':popover-open') || shell.hasAttribute('data-wtd-docked')
+  let limit=0, maxHeight=0, width=0, expanded=false, panels=false, allocated=0
 
-  // A diagram can often reflow at full text size inside the sandbox. Scale the
-  // whole document only for the remaining overflow, keeping one live iframe.
+  // The sandbox may reflow a drawing. Never shrink the *document*: shrinking a
+  // 1,300px lab to a 400px opening also shrinks its fonts and pointer targets.
+  // Let only the preview scroll. Its toolbar and follow-up remain reachable.
   function fit() {
     const height=parseFloat(frame.style.getPropertyValue(open()?'--expanded-h':'--demo-h'))
-    const naturalWidth=parseFloat(frame.style.minWidth)
-    // Use a little of the reply margin before making an already compact
-    // panel hard to read. Keep the full toolbar and footer inside the chat.
-    const budget=panels && !open() ? Math.max(limit,Math.min(maxHeight,height*.9)) : limit
-    const scale=Math.min(1, height && (!natural || open()) ? budget/height : 1, naturalWidth && width ? width/naturalWidth : 1)
-    shell.toggleAttribute('data-wtd-scaled',natural || panels || scale<.78)
-    frame.style.transform=scale<1 ? 'translateX(-50%) scale('+scale+')' : ''
-    preview.style.height=scale<1 && height ? Math.ceil(scale*height)+'px' : ''
+    const budget=panels && !open() ? Math.max(limit,maxHeight) : limit
+    const capped=(!natural || open()) && height>budget
+    if (!height || natural && !open()) allocated=0
+    else if (capped) allocated=budget
+    else if (height>allocated || allocated-height>48) allocated=height
+    // Preserve a line of space when live readouts wrap and unwrap. A real
+    // layout change (resize, fullscreen, large collapse) gets a fresh budget.
+    preview.style.height=capped || allocated>height ? allocated+'px' : ''
+    shell.toggleAttribute('data-wtd-scaled',natural || panels || capped)
   }
 
   function resize() {
     const viewport=Math.min(window.visualViewport?.height || window.innerHeight,window.innerHeight)
-    const popover=open()
+    const popover=shell.matches(':popover-open')
     const port=scroller?.clientHeight
-    const room=popover ? viewport : port ? Math.min(viewport,port) : viewport*.82
+    const docked=!popover && shell.hasAttribute('data-wtd-docked')
+    const room=popover ? viewport : docked ? shell.clientHeight : port ? Math.min(viewport,port) : viewport*.82
     const composer=seat?.offsetHeight ?? 0, tools=bar.offsetHeight, info=footer?.offsetHeight ?? 0
-    const next=demoBudget(room,composer,tools,info,popover)
+    const next=docked ? Math.max(96,room-tools-info) : demoBudget(room,composer,tools,info,popover)
     maxHeight=Math.floor(room-composer-tools-info-42)
     if (expanded===popover && next===limit && width===shell.clientWidth) return
     frame.style.removeProperty('min-width')
     frame.style.removeProperty('--expanded-h')
+    allocated=0
     width=shell.clientWidth
     expanded=popover
     limit=next
@@ -63,19 +69,16 @@ export function fitDemo(shell:HTMLElement, preview:HTMLElement, frame:HTMLIFrame
     frame.style.setProperty(property,Math.max(48,Math.min(4096,Math.ceil(height)))+'px')
     if (Number.isFinite(contentWidth) && width && contentWidth>width+1 && !frame.style.minWidth)
       frame.style.minWidth=Math.min(4096,Math.ceil(contentWidth))+'px'
-    // A narrow media query may have stacked several panels vertically. If
-    // fitting that layout leaves wide empty margins, try one wider layout.
-    else if ((!natural || open()) && width>0 && width<600 && height>limit*1.4 && !frame.style.minWidth) {
-      // Multi-panel pages already fit the chart below the readouts. Keep that
-      // layout and give controls enough width for a single line.
-      const cap=panels ? Math.min(520,Math.max(410,Math.ceil(width*1.34))) : 620
-      if (cap>width) frame.style.minWidth=Math.min(cap,Math.floor(width*height/limit))+'px'
-    }
     fit()
   }
 
-  const observer=typeof ResizeObserver==='undefined' ? null : new ResizeObserver(resize)
-  for (const el of [bar,footer,seat,scroller]) if (el) observer?.observe(el)
+  // A size change may also wrap the bar. Measure after ResizeObserver has
+  // finished delivery so changing the preview cannot recursively resize it.
+  let scheduled=0
+  const observer=typeof ResizeObserver==='undefined' ? null : new ResizeObserver(()=>{
+    if (!scheduled) scheduled=window.requestAnimationFrame(()=>{scheduled=0; resize()})
+  })
+  for (const el of [shell,bar,footer,seat,scroller]) if (el) observer?.observe(el)
   window.addEventListener('resize',resize)
   window.visualViewport?.addEventListener('resize',resize)
   window.addEventListener('message',measure)
@@ -83,6 +86,7 @@ export function fitDemo(shell:HTMLElement, preview:HTMLElement, frame:HTMLIFrame
   resize()
   return ()=>{
     observer?.disconnect()
+    if (scheduled) window.cancelAnimationFrame(scheduled)
     window.removeEventListener('resize',resize)
     window.visualViewport?.removeEventListener('resize',resize)
     window.removeEventListener('message',measure)

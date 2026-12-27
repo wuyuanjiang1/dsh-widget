@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>widget-html 演示布局与内部滚动回归（demo-layout）</title>
+<style>
+  :root {
+    color-scheme: light;
+    --dsw-alias-label-primary:#1f2328; --dsw-alias-label-secondary:#626c7b;
+    --dsw-alias-border-l2:#dbe0e7; --dsw-alias-bg-layer-1:#ffffff;
+    --dsw-alias-button-info-fill:#355cda; --dsw-alias-bg-layer-2:#f3f4f6;
+    --dsw-font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",system-ui,sans-serif;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#f7f7f5; font:14px/1.5 var(--dsw-font-family); }
+  #summary { padding:10px 16px 4px; font-weight:600; }
+  /* 模拟真实会话滚动框：data-composer-seat 必须是它的直接子节点 */
+  #port { margin:4px 16px 12px; background:#fff; overflow-y:auto; position:relative; box-shadow:0 0 0 1px #dbe0e7; }
+  #composer { position:sticky; bottom:0; height:92px; padding:10px 14px; background:#f3f4f6; border-top:1px solid #dbe0e7; }
+  #composer .fake-input { height:38px; border:1px solid #dbe0e7; border-radius:8px; background:#fff; padding:8px 10px; color:#8a94a3; font-size:13px; }
+  #report { margin:8px 16px 24px; padding:10px 12px; background:#fff; border:1px solid #dbe0e7; border-radius:8px;
+    font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace; white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<div id="summary">demo-layout 回归：运行中…</div>
+<div id="port" data-conversation-scroll>
+  <div id="stage"></div>
+  <div id="composer" data-composer-seat><div class="fake-input">模拟输入框占位（非真实用户内容）</div></div>
+</div>
+<pre id="report"></pre>
+<script type="module" src="./dist/demo-layout.js"></script>
+</body>
+</html>

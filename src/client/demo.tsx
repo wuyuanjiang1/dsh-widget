@@ -1,10 +1,18 @@
+import { ActionMenu } from './action-menu.tsx'
+import { observeActivity } from './activity.ts'
+import { labStyles } from './lab-styles.ts'
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { playback } from './demo-playback.ts'
 import { fitDemo } from './demo-layout.ts'
-import { panelScript, panelStyles } from './demo-reflow.ts'
+import { useDemoDock, type DemoDock } from './demo-dock.tsx'
+import { demoTheme, watchDemoTheme } from './demo-theme.ts'
+import { labelScript, panelScript, panelStyles, readingStyles } from './demo-reflow.ts'
 import { DemoState } from './demo-state.tsx'
+import { DemoIssue, runtimeIssue } from './demo-issue.tsx'
+import { checkHtml } from '../shared/html-preflight.ts'
 import { snapshotScript } from './demo-snapshot.ts'
-import { selectionCss } from './styles.ts'
+import { cardCss } from './card-styles.ts'
+import { CardHeader, Icon } from './card-ui.tsx'
 import { parseScene } from '../shared/scene.ts'
 
 declare const __WIDGET_THREE__: string
@@ -34,13 +42,22 @@ const bootstrap = `
     // Only stretch a dedicated drawing area, never an arbitrary page or grid.
     function drawingArea() {
       const explicit = document.querySelectorAll('[data-widget-stage]')
-      if (explicit.length) return explicit.length === 1 ? explicit[0] : null
+      if (explicit.length) {
+        const area = explicit[0]
+        if (explicit.length !== 1 || area.querySelector('button,input,select,textarea')) return null
+        // A width-driven SVG keeps its own height if we shrink only its parent.
+        // Fit the actual drawing so its last tick cannot cover the next row.
+        if (area.children.length === 1 && area.firstElementChild.matches('svg[viewBox]'))
+          return area.firstElementChild
+        return area
+      }
       const canvases = document.querySelectorAll('canvas')
       if (canvases.length !== 1) return null
       const area = canvases[0].parentElement
       return area.matches('.d3-stage, #stage, .stage') && !area.querySelector('button,input,select') ? area : null
     }
 ${panelScript}
+${labelScript}
     function clearFit() {
       resetPanels?.()
       resetPanels = null
@@ -51,11 +68,23 @@ ${panelScript}
       if (stage) {
         stage.removeAttribute('data-wtd-fit')
         stage.style.removeProperty('--wtd-stage-height')
+        stage.style.removeProperty('--wtd-stage-width')
         stage = null
       }
     }
     addEventListener('message', event => {
       if (event.source !== parent || event.data?.type !== 'widget:visibility') return
+      const theme = event.data.theme
+      if (typeof theme?.dark === 'boolean') {
+        const style = document.documentElement.style
+        style.setProperty('--wtd-scheme', theme.dark ? 'dark' : 'light')
+        for (const key of ['paper','ink','line','accent']) {
+          const value = theme[key]
+          if (typeof value === 'string' && /^rgb\\(\\d{1,3}, \\d{1,3}, \\d{1,3}\\)$/.test(value))
+            style.setProperty('--wtd-'+key, value)
+          else style.removeProperty('--wtd-'+key)
+        }
+      }
       const open = event.data.expanded === true
       const next = Number.isFinite(event.data.limit) ? event.data.limit : 0
       if (expanded === open && limit === next) return
@@ -67,6 +96,7 @@ ${panelScript}
     // Existing HTML demos often have a responsive SVG next to a small dial.
     // Fit only a dominant in-flow drawing, preserving text and native controls.
     function mainGraphic() {
+      if (document.querySelector('[data-widget-stage]')) return null
       const graphics = Array.from(document.querySelectorAll('svg[viewBox]')).filter(svg => {
         if (svg.ownerSVGElement || svg.getAttribute('preserveAspectRatio') === 'none') return false
         const box = svg.getBoundingClientRect()
@@ -104,6 +134,7 @@ ${panelScript}
       if (!sameWidth) {
         clearFit()
         stage = drawingArea()
+        scheduleLabels()
       }
       const body = document.body
       function contentHeight() {
@@ -126,9 +157,19 @@ ${panelScript}
         const available = Math.max(160, (limit || innerHeight) - reserved)
         // A taller sibling may set the height of the grid row. Don't keep
         // shrinking the SVG on every ResizeObserver delivery in that case.
-        if ((stretch || (!sameWidth && available < drawing)) &&
+        // A wide chart below a long table is not the main drawing. Making it
+        // 160px tall cannot fit the table and would only miniaturise its labels.
+        const view = stage.viewBox?.baseVal
+        const ratio = view?.width / view?.height
+        const canShrink = stage.localName !== 'svg' || (limit - reserved >= 180 &&
+          !/none|slice/.test(stage.getAttribute('preserveAspectRatio') || ''))
+        function fitHeight(size) {
+          stage.style.setProperty('--wtd-stage-height',size+'px')
+          if (ratio > 0 && Number.isFinite(ratio)) stage.style.setProperty('--wtd-stage-width',size*ratio+'px')
+        }
+        if ((stretch || (canShrink && !sameWidth && available < drawing)) &&
             Math.abs(available-drawing)>1 && stage.style.getPropertyValue('--wtd-stage-height') !== available + 'px') {
-          stage.style.setProperty('--wtd-stage-height', available + 'px')
+          fitHeight(available)
           stage.setAttribute('data-wtd-fit', '')
           height = contentHeight()
           if (!stretch && stage.localName === 'svg' && height>limit+2) {
@@ -142,7 +183,7 @@ ${panelScript}
             // Restore all space already taken by the adjacent column.
             const shared = Math.min(Math.floor(drawing),height-reserved)
             if (shared>available+2) {
-              stage.style.setProperty('--wtd-stage-height', shared+'px')
+              fitHeight(shared)
               height=contentHeight()
             }
           }
@@ -171,21 +212,26 @@ ${panelScript}
     }
   })
   let reported = false
-  function report(message) {
+  function report(message, line, name) {
     if (reported) return
     reported = true
+    if (parent !== window) {
+      const kind = ['SyntaxError','ReferenceError','TypeError','RangeError'].includes(name) ? name : 'Error'
+      parent.postMessage({type:'widget:runtime-error',kind,line},'*')
+      return
+    }
     const box = document.createElement('div')
     box.setAttribute('role','alert')
-    box.style.cssText='position:fixed;bottom:8px;left:8px;right:8px;background:#fff1ed;color:#a32618;font:13px/1.5 system-ui;padding:12px;border-radius:10px;overflow-wrap:anywhere;z-index:2147483647'
+    box.style.cssText='font:13px/1.5 system-ui;padding:12px;overflow-wrap:anywhere'
     box.textContent='演示运行出错 · '+String(message).slice(0,220)
     document.documentElement.appendChild(box)
   }
   addEventListener('error', e => {
     // Chromium defers ResizeObserver deliveries to the next frame during layout.
     if (!e.error && e.message === 'ResizeObserver loop completed with undelivered notifications.') return
-    report(e.message)
+    report(e.message,e.lineno,e.error?.name)
   })
-  addEventListener('unhandledrejection', e => report(e.reason), {once:true})
+  addEventListener('unhandledrejection', e => report(e.reason,0,e.reason?.name), {once:true})
 })()
 `
 
@@ -213,69 +259,67 @@ export function demoDocument(code: string, three: boolean) {
 <meta http-equiv="Content-Security-Policy" content="${policy}">
 <meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root { color-scheme:light dark; --ink:light-dark(#202020,#eee); --muted:light-dark(#686868,#aaa); --line:light-dark(#e6e6e6,#444); --surface:light-dark(#f7f7f7,#303030); --surface2:light-dark(#e4eaf1,#384350); --accent:light-dark(#087f68,#53ccb1) }
+:where(html) {
+  color-scheme:var(--wtd-scheme,light dark); background-color:var(--wtd-paper,transparent);
+  --ink:var(--wtd-ink,light-dark(#202837,#e6eaf1)); --muted:light-dark(#626c7b,#adb7c7);
+  --line:var(--wtd-line,light-dark(#dbe0e7,#414956)); --surface:light-dark(#f5f7fa,#303742);
+  --surface2:light-dark(#e4eaf1,#384350); --accent:var(--wtd-accent,light-dark(#355cda,#86a5ff));
+}
 * { box-sizing:border-box }
 body { margin:0; display:flow-root; overflow-wrap:anywhere; color:var(--ink); font:14px/1.5 system-ui,sans-serif; font-variant-numeric:tabular-nums }
-button,select,input { font:inherit; accent-color:var(--ink) }
-button,select { background:transparent; color:inherit; border:1px solid var(--line); border-radius:20px; padding:6px 14px; cursor:pointer }
-button:hover { background:var(--surface) }
+:where(button,select,input) { font:inherit; accent-color:var(--accent) }
+:where(button,select) { background:transparent; color:inherit; border:1px solid var(--line); border-radius:7px; padding:5px 10px; cursor:pointer }
+:where(button:hover:not(:disabled)) { background:var(--surface) }
+:where(button[aria-pressed=true]) { color:color-mix(in srgb,var(--accent) 77%,var(--ink)); background:color-mix(in srgb,var(--accent) 10%,transparent) }
+:where(button:disabled,select:disabled) { opacity:.48; cursor:default }
 canvas,svg { display:block; max-width:100% }
 [data-wtd-fit] { height:var(--wtd-stage-height) !important; min-height:0 !important; max-height:none !important }
+svg[data-wtd-fit] { max-width:min(100%,var(--wtd-stage-width,100%)) !important; margin-inline:auto }
 [data-wtd-columns] { grid-template-columns:minmax(0,2fr) minmax(0,3fr) !important; align-items:center !important }
 [data-wtd-columns] > :last-child { display:grid !important; grid-template-columns:minmax(0,2fr) minmax(0,3fr) !important; align-items:center !important }
 ${panelStyles}
+${readingStyles}
+${labStyles}
 </style><script>${playback}</script><script>${bootstrap}</script><script>${snapshotScript}</script>${library}</head>${code}`
 }
 
-const icons = {
-  stop: 'M5 5H19V19H5Z',
-  restart: 'M4 10A8 8 0 1 1 5 17M4 4V10H10',
-  copy: 'M9 9H20V20H9ZM15 6V4H4V15H6', done: 'M4 12L10 18L20 6',
-  full: 'M4 10V4H10M14 4H20V10M20 14V20H14M10 20H4V14',
-  small: 'M10 4V10H4M20 10H14V4M14 20V14H20M4 14H10V20',
-  code: 'M7 7L2 12L7 17M17 7L22 12L17 17M14 4L10 20',
-  cube: 'M12 2L21 7V17L12 22L3 17V7ZM3 7L12 12L21 7M12 12V22',
-}
-function Icon({name}: {name: keyof typeof icons}) {
-  return <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" strokeLinecap="round"><path d={icons[name]}/></svg>
-}
-
 const styles = `
-.wtd { --line:var(--dsw-alias-border-l2,#ddd); --ink:var(--dsw-alias-label-primary,#202020); --dim:var(--dsw-alias-label-secondary,#686868); --paper:var(--dsw-alias-bg-layer-1,#fff); --wash:color-mix(in srgb,var(--ink) 5%,var(--paper)); color:var(--ink); background:var(--paper); border:1px solid var(--line); border-radius:16px; overflow:hidden; margin:14px 0; font:13px/1.5 system-ui,sans-serif; width:100%; box-sizing:border-box; container-type:inline-size }
+.wtd { overflow:hidden; font-size:13px; accent-color:var(--wt-main) }
 .wtd:popover-open { display:flex; flex-direction:column; margin:auto; width:min(1200px,96vw); max-height:90dvh; padding:0; box-shadow:0 18px 80px #0002 }
 .wtd::backdrop { background:#0006 }
-.wtd .wtd-bar,.wtd .wtd-group,.wtd .wtd-bar button,.wtd .wtd-name { display:flex; align-items:center; gap:6px }
-.wtd .wtd-bar { padding:9px 12px; border-bottom:1px solid var(--line); flex-wrap:wrap }
-.wtd .wtd-name { flex:1; min-width:50px; padding-left:3px; font-weight:550 }
-.wtd .wtd-name span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.wtd .wtd-group { background:var(--wash); padding:3px; border-radius:10px; gap:0 }
-.wtd .wtd-bar button { background:transparent; color:var(--dim); border:0; border-radius:8px; font:inherit; cursor:pointer; padding:6px; min-height:28px; justify-content:center }
-.wtd .wtd-bar button:hover { color:var(--ink); background:var(--wash) }
-.wtd .wtd-bar button.wtd-size { display:none; font-size:12px; white-space:nowrap }
-.wtd[data-wtd-scaled]:not(:popover-open) .wtd-bar button.wtd-size { display:flex }
-.wtd .wtd-group button { padding:3px 11px }
-.wtd button[aria-pressed=true] { color:var(--ink); background:var(--paper); box-shadow:0 1px 3px #0002 }
-.wtd .wtd-status { padding:28px 18px; color:var(--dim); text-align:center }
+.wtd .wtd-bar { position:relative; z-index:1 }
+.wtd button.wtd-size { display:none; white-space:nowrap }
+.wtd[data-wtd-scaled]:not(:popover-open) button.wtd-size { display:inline-flex }
+.wtd .wtd-status { padding:24px 16px; color:var(--wt-dim); text-align:center }
+.wtd-status button { margin-inline-start:8px }
+.wtd .wtd-issue { padding:12px var(--wt-gutter); color:var(--wt-dim); line-height:1.6 }
+.wtd .wtd-issue summary { cursor:pointer; color:var(--wt-ink) }
+.wtd .wtd-issue > div { margin-top:8px }
+.wtd:has(.wtd-menu) { overflow:visible }
+.wtd .wt-tools .wt-icon { pointer-events:none }
+.wtd .wtd-result { font-size:12px; color:var(--wt-dim); padding:5px var(--wt-gutter) }
 .wtd pre.wtd-code,.wtd iframe,.wtd .wtd-pending { display:block; width:100%; height:var(--demo-h,min(var(--wtd-limit,70dvh),clamp(240px,68cqw,520px))); margin:0; border:0; box-sizing:border-box }
-.wtd .wtd-preview { overflow:hidden }
-.wtd iframe { position:relative; left:50%; transform:translateX(-50%); transform-origin:top center; max-width:none }
-.wtd .wtd-footer { padding:0 8px 4px; border-top:1px solid var(--line); flex:none }
-.wtd .wtd-footer .wt-state-bar { margin-top:4px }
-@container (min-width:340px) { [data-conversation-scroll] .wtd:not(:popover-open) .wtd-footer .wt-state-bar { padding-inline-end:32px } }
-.wtd .wtd-footer .wt-state-info { margin:0 0 5px }
+.wtd .wtd-preview { overflow:auto; min-height:0; max-width:100%; scrollbar-width:thin }
+.wtd iframe { max-width:none }
 .wtd:popover-open .wtd-footer { max-height:32dvh; overflow:auto }
-.wtd pre.wtd-code { max-height:72dvh; background:var(--wash); padding:16px; overflow:auto; font:12px/1.65 ui-monospace,monospace; white-space:pre; color:var(--ink) }
+.wtd pre.wtd-code { max-height:72dvh; background:var(--wt-wash); padding:16px; overflow:auto; font:12px/1.65 ui-monospace,monospace; white-space:pre; color:var(--wt-ink) }
 .wtd:popover-open .wtd-bar { flex:none }
 .wtd:popover-open pre.wtd-code { height:90dvh; min-height:0; max-height:none }
-.wtd:popover-open iframe { height:var(--expanded-h,var(--wtd-limit,80dvh)) }
+.wtd:is(:popover-open,[data-wtd-docked]) iframe { height:var(--expanded-h,var(--wtd-limit,80dvh)) }
 /* display:none would discard the child document's CSS animation timelines. */
 .wtd:not(:popover-open) { position:relative }
+.wtd[data-wtd-docked]:not(:popover-open) { display:flex; flex-direction:column; height:100%; margin:0; border:0; border-radius:0 }
+.wtd[data-wtd-docked] .wtd-bar { flex:none; -webkit-app-region:no-drag }
+.wtd[data-wtd-docked]:not(:popover-open) .wtd-footer { flex:none; max-height:36%; overflow:auto }
+.wtd[data-wtd-docked] pre.wtd-code { min-height:0; max-height:none; flex:1 }
+.wtd-return { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-block:12px; padding:8px 12px;
+  border:1px solid var(--dsw-alias-border-l2,#dbe0e7); border-radius:12px; font-size:13px; overflow-wrap:anywhere }
+.wtd-return .wt-quiet { margin-inline-start:auto; text-decoration:underline }
 .wtd .wtd-preview[aria-hidden=true] { position:absolute; inset:0; visibility:hidden; pointer-events:none }
-@container (max-width:400px) { .wtd .wtd-bar {gap:2px;padding:8px} .wtd .wtd-name span {display:none} .wtd .wtd-name {min-width:18px} .wtd .wtd-group button {padding:3px 7px} }
 `
 
-type DraftProps={appendToDraft?:(text:string)=>boolean; sessionId?:string}
-function Demo({code, three, enabled, title, appendToDraft}: DraftProps & {code:string; three:boolean; enabled:boolean; title:string}) {
+type DraftProps={appendToDraft?:(text:string)=>boolean; sessionId?:string; dock?:DemoDock}
+function Demo({code, three, enabled, title, appendToDraft,sessionId,dock}: DraftProps & {code:string; three:boolean; enabled:boolean; title:string}) {
   const shell = useRef<HTMLDivElement>(null)
   const preview = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
@@ -286,49 +330,56 @@ function Demo({code, three, enabled, title, appendToDraft}: DraftProps & {code:s
   const [expanded, setExpanded] = useState(false)
   const [natural,setNatural] = useState(false)
   const [copied, setCopied] = useState('')
-  const running = enabled && run !== null && run > 0
+  const [runtime,setRuntime]=useState<string>()
+  // Do not launch a known-broken first attempt again when replaying a repaired turn.
+  // Explicit retries still run in the same opaque, network-disabled sandbox.
+  const preflight=useMemo(()=>enabled && run===1 && !(three && parseScene(code)) ? checkHtml(code,three):undefined,
+    [enabled,run,code,three])
+  const issue=runtime || preflight
+  const running = enabled && run !== null && run > 0 && !issue
+  const complex=useMemo(()=>three || (code.match(/<(?:svg|canvas)\b/gi)?.length ?? 0)>1 ||
+    /<input\b[^>]*\btype\s*=\s*['"]?range\b/i.test(code) && code.length>=6000,[three,code])
+  const {home,docked,canDock,toggle}=useDemoDock(complex?dock:undefined,sessionId,shell,running)
+  const fullHeight=natural && !docked
   const stopped = run === 0
   const doc = useMemo(() => running ? demoDocument(code, three) : '', [code, three, running])
   function syncPlayback() {
     // A sandboxed srcdoc has an opaque origin. Only send presentation settings.
     const el=shell.current
-    const open=el?.matches(':popover-open') ?? false
+    const open=!!el && (el.matches(':popover-open') || el.hasAttribute('data-wtd-docked'))
     frame.current?.contentWindow?.postMessage({
-      type:'widget:visibility', visible:visible.current, expanded:open,
+      type:'widget:visibility', visible:visible.current, expanded:open, theme:el && demoTheme(el),
       limit:!open && el?.hasAttribute('data-wtd-natural') ? 0 : parseInt(el?.style.getPropertyValue('--wtd-limit') || '0'),
     }, '*')
   }
   useEffect(() => {
     if (!enabled || stopped) return
-    const el = preview.current!
-    let disposed = false
-    let inView = typeof IntersectionObserver === 'undefined'
-    const update = () => {
-      if (disposed) return
-      const active = inView && !source && !document.hidden && el.isConnected
+    const update = (active:boolean) => {
       if (visible.current === active) return
       visible.current = active
       if (active && !frame.current) setRun(prev => prev ?? 1)
       syncPlayback()
     }
-    const observer = inView || source ? null : new IntersectionObserver(entries => {
-      const last = entries[entries.length - 1]!
-      // Edge contact alone can count as intersecting with zero visible pixels.
-      inView = last.isIntersecting && last.intersectionRatio > 0
-      update()
-    }, { threshold: [0, 0.000001] })
-    observer?.observe(el)
-    document.addEventListener('visibilitychange', update)
-    update()
-    return () => {
-      disposed = true
-      observer?.disconnect()
-      document.removeEventListener('visibilitychange', update)
-    }
-  }, [enabled, source, stopped])
+    if (source) { update(false); return }
+    return observeActivity(preview.current!,update)
+  }, [enabled, source, stopped, docked])
   useLayoutEffect(()=>{
-    if (running) return fitDemo(shell.current!,preview.current!,frame.current!,syncPlayback,natural)
-  },[running,run,natural])
+    if (!running) return
+    const target=frame.current!
+    const onError=(event:MessageEvent)=>{
+      if (target!==frame.current) return
+      const detail=runtimeIssue(event,target,code,doc)
+      if (detail) setRuntime(detail)
+    }
+    window.addEventListener('message',onError)
+    return ()=>window.removeEventListener('message',onError)
+  },[running,run,code,doc])
+  useLayoutEffect(()=>{
+    if (!running) return
+    const stopLayout=fitDemo(shell.current!,preview.current!,frame.current!,syncPlayback,fullHeight)
+    const stopTheme=watchDemoTheme(shell.current!,syncPlayback)
+    return ()=>{stopTheme();stopLayout()}
+  },[running,run,fullHeight,docked])
   useEffect(() => {
     const el = shell.current!
     // React does not subscribe to toggle on an ordinary div with a dynamic popover.
@@ -354,38 +405,60 @@ function Demo({code, three, enabled, title, appendToDraft}: DraftProps & {code:s
       el.showPopover()
     }
   }
-  return <div className="wtd" ref={shell} data-wtd-natural={natural?'':undefined}>
-    <style>{styles+selectionCss}</style>
-    <div className="wtd-bar">
-      <div className="wtd-name" title={title}><Icon name={three?'cube':'code'}/><span>{title}</span></div>
-      {running && !source && <button type="button" className="wtd-size" onClick={()=>setNatural(!natural)}>
-        {natural?'适应窗口':'原尺寸'}
+  function restart() { setRuntime(undefined);setRun((run??0)+1); setSource(false) }
+  const copyAction=<button type="button" className="wt-quiet" onClick={copy}>
+    <Icon name={copied==='已复制'?'done':'copy'}/>复制代码
+  </button>
+  function toggleDock() {
+    if (!toggle()) {
+      setCopied('右侧预览暂不可用，可点放大查看。')
+      window.setTimeout(()=>setCopied(''),2400)
+    }
+  }
+  return <div ref={home} style={{display:'contents'}}>
+  <div className="wtd" ref={shell} data-wtd-natural={fullHeight?'':undefined} data-wtd-docked={docked?'':undefined}>
+    <style>{cardCss+styles}</style>
+    <CardHeader demo icon={three?'cube':'drawing'} title={title}>
+      {running && !source && !docked && <button type="button" className="wt-quiet wtd-size" onClick={()=>setNatural(!natural)}>
+        {natural?'适应窗口':'展开全部'}
       </button>}
-      <div className="wtd-group">
-        <button type="button" aria-pressed={!source} onClick={()=>setSource(false)}>预览</button>
-        <button type="button" aria-pressed={source} onClick={()=>setSource(true)}>代码</button>
-      </div>
-      {enabled && run !== null && <button type="button" title="重新运行" aria-label="重新运行" onClick={()=>{setRun(run+1);setSource(false)}}><Icon name="restart"/></button>}
-      {running && <button type="button" title="停止" aria-label="停止" onClick={()=>setRun(0)}><Icon name="stop"/></button>}
-      <button type="button" title="复制代码" aria-label="复制代码" onClick={copy}><Icon name={copied==='已复制'?'done':'copy'}/></button>
-      <button type="button" title={expanded?'收起':'放大'} aria-label={expanded?'收起':'放大'} onClick={toggleSize}><Icon name={expanded?'small':'full'}/></button>
-    </div>
-    {copied && <div role="status" style={{padding:'5px 16px'}}>{copied}</div>}
+      <button type="button" className="wt-quiet" onClick={()=>setSource(!source)}>
+        <Icon name={source?'drawing':'code'}/>{source?'预览':'代码'}
+      </button>
+      {source && copyAction}
+      <button type="button" className="wt-quiet" title={expanded?'收起':'放大'}
+        aria-label={expanded?'收起':'放大'} onClick={toggleSize}><Icon name={expanded?'small':'full'}/></button>
+      {running && <ActionMenu>
+        {canDock && !expanded && <button type="button" className="wt-quiet" onClick={toggleDock}>
+          <Icon name="dock"/>{docked?'返回正文':'停靠到右侧'}
+        </button>}
+        <button type="button" className="wt-quiet" onClick={restart}><Icon name="reset"/>重新运行</button>
+        {!source && copyAction}
+        <button type="button" className="wt-quiet" onClick={()=>setRun(0)}><Icon name="stop"/>停止</button>
+      </ActionMenu>}
+    </CardHeader>
+    {copied && <div className="wtd-result" role="status">{copied}</div>}
     {source && <pre className="wtd-code" tabIndex={0}>{code}</pre>}
     <div ref={preview} className="wtd-preview" aria-hidden={source} inert={source}>
       {running ? <iframe ref={frame} key={run} onLoad={syncPlayback} sandbox="allow-scripts" referrerPolicy="no-referrer" title={title} srcDoc={doc}
         allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'"/> :
         !enabled ? <div className="wtd-status">开启 DSH 的代码工作工具后会自动预览，当前可查看和复制代码。</div> :
+        issue ? <DemoIssue detail={issue} three={three} preflight={!!preflight} retry={restart} appendToDraft={appendToDraft}/> :
         run === null ? <div className="wtd-pending" aria-busy="true"/> :
-        <div className="wtd-status" role="status">演示已停止，可从工具栏重新运行。</div>}
+        <div className="wtd-status" role="status">演示已停止
+          <button type="button" className="wt-btn" onClick={restart}><Icon name="reset"/>重新运行</button>
+        </div>}
     </div>
-    {running && <div className="wtd-footer" hidden={source}>
-      {!source && <DemoState key={run} frame={frame} title={title} appendToDraft={appendToDraft}/>}
+    {running && <div className="wtd-footer wt-footer" hidden={source}>
+      <DemoState key={run} frame={frame} title={title} appendToDraft={appendToDraft} hidden={source}/>
     </div>}
+  </div>
+  {docked && <div className="wtd-return"><Icon name="dock"/>{title} · 正在右侧预览
+    <button type="button" className="wt-quiet" onClick={toggleDock}>返回正文</button></div>}
   </div>
 }
 
-export function DemoFence({code,lang,streaming,children,meta,useInteractivePreview,sessionId,appendToDraft}: Fence & DraftProps & {
+export function DemoFence({code,lang,streaming,children,meta,useInteractivePreview,sessionId,appendToDraft,dock}: Fence & DraftProps & {
   useInteractivePreview: (selector:(value:boolean)=>boolean)=>boolean
 }) {
   const enabled = useInteractivePreview(value=>value)
@@ -397,5 +470,5 @@ export function DemoFence({code,lang,streaming,children,meta,useInteractivePrevi
   if (!code.trim()) return children
   if (code.length>128000) return <details><summary>演示超过长度限制，展开查看代码</summary>{children}</details>
   const title = meta?.replace(/(?:^|\s)id=[a-zA-Z0-9_-]{1,48}(?=\s|$)/,'').trim().slice(0,48) || (three ? '3D 交互演示' : 'HTML 交互演示')
-  return <Demo key={String(sessionId)+':'+String(enabled)+lang+code} {...{code,three,enabled,title,appendToDraft}}/>
+  return <Demo key={String(sessionId)+':'+String(enabled)+lang+code} {...{code,three,enabled,title,sessionId,appendToDraft,dock}}/>
 }

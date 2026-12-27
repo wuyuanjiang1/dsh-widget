@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
+import { CardHeader, ResetButton, StepButtons } from './card-ui.tsx'
+import { observeActivity } from './activity.ts'
 import { hanoiMoves, type HanoiPeg } from '../shared/hanoi.ts'
 import { usePauseOnShare, useSelection } from './use-selection.ts'
 
@@ -20,19 +22,6 @@ function diskWidth(disk: number, total: number): number {
   return MIN_DISK_W + (disk - 1) * (MAX_DISK_W - MIN_DISK_W) / (total - 1)
 }
 
-const btnStyle = (primary = false): CSSProperties => ({
-  boxSizing: 'border-box',
-  border: '1px solid var(--dsw-alias-border-l2, #d4d7dc)',
-  background: primary ? 'var(--dsw-alias-button-info-fill, #4d6bfe)' : 'transparent',
-  color: primary ? '#fff' : 'inherit',
-  borderRadius: 999,
-  padding: '4px 10px',
-  font: 'inherit',
-  fontSize: 12,
-  cursor: 'pointer',
-  maxWidth: '100%',
-})
-
 export function HanoiView({ disks, title }: { disks: number; title?:string }) {
   const n = Number.isFinite(disks) ? Math.min(8, Math.max(1, Math.round(disks))) : 3
   const moves = useMemo(() => hanoiMoves(n), [n])
@@ -41,8 +30,7 @@ export function HanoiView({ disks, title }: { disks: number; title?:string }) {
   const [step, setStep] = useSelection('step', 0)
   const [playing, setPlaying] = useState(false)
   usePauseOnShare(setPlaying)
-  const [inView, setInView] = useState(true)
-  const [hidden, setHidden] = useState(() => typeof document !== 'undefined' && Boolean(document.hidden))
+  const [active, setActive] = useState(false)
 
   // disks 改变时在渲染阶段同步回到初始局面，避免残留旧步数。
   const [prevN, setPrevN] = useState(n)
@@ -50,24 +38,7 @@ export function HanoiView({ disks, title }: { disks: number; title?:string }) {
   const cur = Math.min(step, total)
 
   // 离屏与页面隐藏检测；组件卸载时清理监听与观察器。
-  useEffect(() => {
-    const el = host.current
-    const syncHidden = () => setHidden(Boolean(document.hidden))
-    const observer = typeof IntersectionObserver === 'undefined' || !el ? null : new IntersectionObserver((entries) => {
-      const last = entries[entries.length - 1]
-      if (!last) return
-      setInView(last.isIntersecting && (last.intersectionRatio === undefined || last.intersectionRatio > 0))
-    }, { threshold: [0, 0.000001] })
-    if (observer && el) observer.observe(el)
-    document.addEventListener('visibilitychange', syncHidden)
-    syncHidden()
-    return () => {
-      observer?.disconnect()
-      document.removeEventListener('visibilitychange', syncHidden)
-    }
-  }, [])
-
-  const active = inView && !hidden
+  useEffect(() => observeActivity(host.current!,setActive), [])
   useEffect(() => {
     if (!playing || !active || cur >= total) return
     const id = setInterval(() => {
@@ -88,27 +59,17 @@ export function HanoiView({ disks, title }: { disks: number; title?:string }) {
   }, [n, moves, cur])
 
   const currentMove = (cur > 0 ? moves[cur - 1] : moves[0])!
-  const nextMove = cur < total ? moves[cur] : undefined
   const baseY = 36 + n * (DISK_H + DISK_GAP) + 8
   const viewH = baseY + 32
   const lastMoved = cur > 0 ? moves[cur - 1]!.disk : null
 
   return (
-    <div ref={host} className="wt-hanoi" data-disks={n} data-step={cur} data-total={total} data-playing={playing ? 'true' : 'false'} style={{
-      boxSizing: 'border-box', width: '100%', maxWidth: '100%', minWidth: 0,
-      padding: 12, borderRadius: 12,
-      border: '1px solid var(--dsw-alias-border-l2, #d4d7dc)',
-      background: 'var(--dsw-alias-bg-layer-1, #fff)',
-      color: 'var(--dsw-alias-label-primary, #1f2328)',
-      fontFamily: 'var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif)',
-      fontSize: 13, lineHeight: 1.5, overflowWrap: 'anywhere',
-    }}>
-      <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 4 }}>{title || '汉诺塔'}</div>
-      <div style={{ color: 'var(--dsw-alias-label-secondary, #6b7280)', fontSize: 12 }}>
-        借助 B 柱把 {n} 个盘从 A 柱移到 C 柱，最少 {total} 步（盘 1 最小）
-      </div>
-
-      <svg viewBox={`0 0 ${VIEW_W} ${viewH}`} role="img" aria-label={`汉诺塔 ${n} 盘，第 ${cur} 步，共 ${total} 步`} style={{ display: 'block', width: '100%', maxWidth: 580, margin: '0 auto', height: 'auto' }}>
+    <div ref={host} className="wt-root wt-hanoi" data-disks={n} data-step={cur} data-total={total} data-playing={playing ? 'true' : 'false'}>
+      <CardHeader icon="hanoi" title={title || '汉诺塔'}>
+        <ResetButton disabled={!cur && !playing} onReset={() => { setPlaying(false); setStep(0) }}/>
+      </CardHeader>
+      <div className="wt-sub">借助 B 柱把 {n} 个盘从 A 柱移到 C 柱，最少 {total} 步（盘 1 最小）</div>
+      <svg viewBox={`0 0 ${VIEW_W} ${viewH}`} role="img" aria-label={`汉诺塔 ${n} 盘，第 ${cur} 步，共 ${total} 步`} className="wt-tower">
         {PEGS.map((peg, i) => {
           const cx = COL_W * i + COL_W / 2
           const stack = stacks[peg]
@@ -137,23 +98,22 @@ export function HanoiView({ disks, title }: { disks: number; title?:string }) {
         })}
       </svg>
 
-      <div aria-live="polite" data-current-from={currentMove.from} data-current-to={currentMove.to} data-current-disk={currentMove.disk} style={{ marginTop: 4, fontVariantNumeric: 'tabular-nums' }}>
-        {cur === 0
-          ? <>第 0 / {total} 步 · 下一步：盘 {currentMove.disk} 从 {currentMove.from} 柱移到 {currentMove.to} 柱</>
-          : <>第 {cur} / {total} 步：盘 {currentMove.disk} 从 {currentMove.from} 柱移到 {currentMove.to} 柱{cur === total ? ' · 已完成（最少步数）' : ''}</>}
-      </div>
-
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10, alignItems: 'center' }}>
-        <button type="button" disabled={cur === 0} style={btnStyle()} onClick={() => { setPlaying(false); setStep((s) => Math.max(0, s - 1)) }}>上一步</button>
-        <button type="button" disabled={cur >= total} style={btnStyle(true)} onClick={() => { setPlaying(false); setStep((s) => Math.min(total, s + 1)) }}>下一步</button>
-        <button type="button" style={btnStyle()} onClick={() => { setPlaying(false); setStep(0) }}>复位</button>
-        <button type="button" aria-pressed={playing} style={btnStyle()} onClick={() => {
-          if (playing) setPlaying(false)
-          else { if (cur >= total) setStep(0); setPlaying(true) }
-        }}>{playing ? '暂停' : '自动播放'}</button>
-        <span style={{ fontSize: 12, color: 'var(--dsw-alias-label-secondary, #6b7280)' }}>
-          {playing && !active ? '不可见，已暂停计时' : nextMove ? `下一步盘 ${nextMove.disk}` : '已到目标柱'}
-        </span>
+      <div className="wt-playback">
+        <div aria-live="polite" data-current-from={currentMove.from} data-current-to={currentMove.to} data-current-disk={currentMove.disk}>
+          <strong>第 {cur} / {total} 步</strong>
+          {cur === 0 && '先将'}盘 {currentMove.disk} 从 {currentMove.from} 柱移到 {currentMove.to} 柱
+          {cur === total && ' · 已完成'}
+          {playing && !active && ' · 不可见，已暂停计时'}
+        </div>
+        <div className="wt-row">
+          <button type="button" aria-pressed={playing} className="wt-quiet" onClick={() => {
+            if (playing) setPlaying(false)
+            else { if (cur >= total) setStep(0); setPlaying(true) }
+          }}>{playing ? '暂停' : '自动播放'}</button>
+          <StepButtons first={!cur} finished={cur >= total}
+            back={() => { setPlaying(false); setStep(s => Math.max(0, s - 1)) }}
+            next={() => { setPlaying(false); setStep(s => Math.min(total, s + 1)) }}/>
+        </div>
       </div>
     </div>
   )

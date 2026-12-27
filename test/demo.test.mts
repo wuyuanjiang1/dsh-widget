@@ -132,12 +132,27 @@ const original=frame()!
 assert.ok(original)
 assert.equal(observing,true)
 const messages: boolean[] = []
+let palette:any
 original.contentWindow!.postMessage = ((message: any, origin: string) => {
   assert.equal(origin, '*')
   assert.equal(message.type, 'widget:visibility')
   messages.push(message.visible)
+  palette=message.theme
 }) as typeof window.postMessage
 original.dispatchEvent(new w.Event('load'))
+const themeShell=document.querySelector<HTMLElement>('.wtd')!
+themeShell.style.backgroundColor='#20242b'
+themeShell.style.color='#ffffff'
+await act(async()=>{document.documentElement.dataset.theme='dark'})
+assert.equal(palette.dark,true)
+assert.equal(palette.paper,'rgb(32, 36, 43)')
+assert.equal(palette.ink,'rgb(255, 255, 255)')
+assert.equal(frame(),original,'theme changes must not remount the preview')
+themeShell.style.backgroundColor='#ffffff'
+await act(async()=>{document.documentElement.dataset.theme='light'})
+assert.equal(palette.dark,false)
+assert.equal(frame(),original)
+assert.equal(document.querySelectorAll('.wtd > .wt-footer .wt-state-ask').length,1)
 await act(async()=>visibility(false))
 await act(async()=>visibility(false))
 await pageHidden(true)
@@ -145,7 +160,7 @@ await act(async()=>visibility(true))
 await pageHidden(false)
 await pageHidden(true)
 await pageHidden(false)
-assert.deepEqual(messages,[true,false,true,false,true])
+assert.deepEqual(messages,[true,true,true,false,true,false,true], 'load and both theme changes keep playback active, then visibility changes pause/resume')
 await render()
 assert.equal(frame(),original)
 assert.equal(original.getAttribute('sandbox'),'allow-scripts')
@@ -337,6 +352,18 @@ assert.equal(original.style.getPropertyValue('--expanded-h'),'')
 assert.equal(height(),'360px')
 // Exercise the embedded error reporter independently of the host view.
 const preview = new JSDOM(original.srcdoc, {runScripts:'dangerously', pretendToBeVisual:true})
+await new Promise<void>(resolve=>preview.window.addEventListener('load',()=>resolve(),{once:true}))
+const theme=(source:any,paper:string)=>preview.window.dispatchEvent(new preview.window.MessageEvent('message',{
+  source,data:{type:'widget:visibility',visible:true,theme:{dark:true,paper}},
+}))
+const sheet=preview.window.document.documentElement.style
+theme(null,'rgb(1, 2, 3)')
+assert.equal(sheet.getPropertyValue('--wtd-scheme'),'')
+theme(preview.window.parent,'rgb(1, 2, 3)')
+assert.equal(sheet.getPropertyValue('--wtd-scheme'),'dark')
+assert.equal(sheet.getPropertyValue('--wtd-paper'),'rgb(1, 2, 3)')
+theme(preview.window.parent,'var(--not-a-colour)')
+assert.equal(sheet.getPropertyValue('--wtd-paper'),'')
 const fire = (message:string) => preview.window.dispatchEvent(new preview.window.ErrorEvent('error',{message}))
 fire('ResizeObserver loop completed with undelivered notifications.')
 assert.equal(preview.window.document.querySelector('[role=alert]'),null)
@@ -350,8 +377,25 @@ await click('预览')
 await act(async()=>visibility(true))
 assert.equal(messages.at(-1),true)
 assert.equal(frame(),original)
+assert.equal(document.querySelector('.wtd-menu'),null)
+await click('更多操作')
+assert.equal(document.querySelector('.wtd-more button')?.getAttribute('aria-expanded'),'true')
+assert.equal(frame(),original)
+const more=document.querySelector<HTMLButtonElement>('.wtd-more > button')!
+const escape=new w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})
+await act(async()=>{document.querySelector('.wtd-menu button')!.dispatchEvent(escape)})
+assert.ok(escape.defaultPrevented,'Escape in More must not also close an expanded preview')
+assert.equal(document.activeElement,more)
+assert.equal(more.getAttribute('aria-expanded'),'false')
+await click('更多操作')
+await act(async()=>{document.body.dispatchEvent(new w.Event('pointerdown',{bubbles:true}))})
+assert.equal(document.querySelector('.wtd-menu'),null)
+assert.equal(frame(),original)
+await click('更多操作')
 await click('重新运行')
+assert.equal(document.querySelector('.wtd-menu'),null)
 assert.notEqual(frame(),original)
+await click('更多操作')
 await click('停止')
 assert.equal(frame(),null)
 await act(async()=>visibility(true)) // a queued callback after disconnect

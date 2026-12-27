@@ -11,6 +11,9 @@
  *
  * 围栏修复只做静态校验。program.src 在此处始终是数据，执行和运行时错误处理交给客户端。
  */
+import { checkHtml } from '../shared/html-preflight.ts'
+import { validateFlow } from '../shared/flow.ts'
+import { validatePinout } from '../shared/pinout.ts'
 import { createHash } from 'node:crypto'
 import { validateWidget } from '../shared/protocol.ts'
 import { FENCE_TYPES, validateGraphInput } from '../shared/render.ts'
@@ -19,27 +22,37 @@ import { validateProgram } from '../shared/program.ts'
 import { parseFirstJson } from '../shared/loose-json.ts'
 import { parseScene } from '../shared/scene.ts'
 
-export type FenceFailure = { index: number; fingerprint: string; type: string; detail: string; excerpt: string }
+export type FenceFailure = { index: number; fingerprint: string; type: string; detail: string; script?:boolean }
+const maxFailures=10
 
 /** 抽出正文里所有 ```widget 围栏（容忍 ```widget 后带空格/大小写）。 */
 function widgetFences(text: string) {
+  const bodies: {body:string; lang:string}[] = []
+  if (text.length>512000) return bodies
   const lines = text.split('\n')
-  const bodies: {body:string; three:boolean}[] = []
   for (let i = 0; i < lines.length; i++) {
-    // DSH 按首个词匹配语言。模型偶尔会像 HTML 演示一样在 widget 后追加标题。
-    const match = /^\s*```+\s*widget(-3d)?(?:\s+[^`]*)?$/i.exec(lines[i]!)
-    if (!match) continue
-    const body: string[] = []
-    let j = i + 1
-    while (j < lines.length && !/^\s*```+\s*$/.test(lines[j]!)) { body.push(lines[j]!); j++ }
-    bodies.push({body:body.join('\n'), three:!!match[1]})
-    i = j
+    // Consume non-widget blocks too, so that a quoted example inside a
+    // longer Markdown fence is not mistaken for an executable demo.
+    const start = /^ {0,3}(`{3,}|~{3,})[ \t]*([^\s`]*)/.exec(lines[i]!)
+    if (!start) continue
+    const lang=start[2].toLowerCase(), marker=start[1]
+    if (marker[0]==='`' && lines[i].slice(lines[i].indexOf(marker)+marker.length).includes('`')) continue
+    let j=i+1
+    while (j<lines.length) {
+      const end=/^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/.exec(lines[j]!)
+      if (end && end[1].startsWith(marker)) break
+      j++
+    }
+    if (/^widget(?:-html|-3d)?$/.test(lang) && j<lines.length)
+      bodies.push({body:lines.slice(i+1,j).join('\n'),lang})
+    if (bodies.length>=64) break
+    i=j
   }
   return bodies
 }
 
 export function extractWidgetFences(text: string): string[] {
-  return widgetFences(text).filter(f=>!f.three).map(f=>f.body)
+  return widgetFences(text).filter(f=>f.lang==='widget').map(f=>f.body)
 }
 
 function fingerprint(body: string): string {
@@ -50,6 +63,7 @@ function fingerprint(body: string): string {
 export function validateFenceBody(body: string): { ok: true; type: string } | { ok: false; type: string; detail: string } {
   const text = body.trim()
   if (text.length === 0) return { ok: false, type: '?', detail: '围栏是空的' }
+  if (text.length>8000) return {ok:false,type:'?',detail:'普通 widget 最多 8000 字符，请精简 JSON。'}
   if (!text.startsWith('{')) return { ok: false, type: '?', detail: '围栏内容必须以 { 开头（这里是 JSON，不是代码）' }
   const loose = parseFirstJson(text)
   if (!loose.ok) return { ok: false, type: '?', detail: loose.error }
@@ -57,8 +71,10 @@ export function validateFenceBody(body: string): { ok: true; type: string } | { 
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return { ok: false, type: '?', detail: '根节点必须是对象' }
   const type = (parsed as { type?: unknown }).type
   if (typeof type !== 'string') return { ok: false, type: '?', detail: '缺少 type 字段' }
-  if (!FENCE_TYPES.has(type)) return { ok: false, type, detail: `未知 type "${type}"（支持 ${[...FENCE_TYPES].join(' / ')}）` }
+  if (!FENCE_TYPES.has(type)) return { ok: false, type:'?', detail: `未知 type（支持 ${[...FENCE_TYPES].join(' / ')}）` }
   const result = type === 'program' ? validateProgram(parsed)
+    : type === 'flow' ? validateFlow(parsed)
+    : type === 'pinout' ? validatePinout(parsed)
     : type === 'graph' || type === 'mindmap' ? validateGraphInput(parsed)
     : type === 'prims' ? validatePrims((parsed as { items?: unknown }).items ?? [])
     : validateWidget(parsed)
@@ -69,17 +85,27 @@ export function validateFenceBody(body: string): { ok: true; type: string } | { 
 /** 找出需要修正的围栏；已修正过的指纹跳过。 */
 export function planRepair(text: string, corrected: ReadonlySet<string>): FenceFailure[] {
   const failures: FenceFailure[] = []
-  widgetFences(text).forEach(({body,three}, i) => {
-    const fp = fingerprint(three ? 'widget-3d\n'+body : body)
-    if (corrected.has(fp)) return
-    if (three) {
-      const scene = parseScene(body)
-      if (scene && !scene.ok) failures.push({ index:i+1, fingerprint:fp, type:'widget-3d', detail:scene.error, excerpt:body.trim().slice(0,160) })
+  const seen=new Set(corrected)
+  let budget=256000
+  widgetFences(text).forEach(({body,lang}, i) => {
+    if (failures.length>=maxFailures || body.length>128000 || body.length>budget) return
+    const fp = fingerprint(lang==='widget'?body:lang+'\n'+body)
+    if (seen.has(fp)) return
+    seen.add(fp)
+    budget-=body.length
+    if (lang!=='widget') {
+      const scene=lang==='widget-3d'?parseScene(body):null
+      if (scene) {
+        if (!scene.ok) failures.push({index:i+1,fingerprint:fp,type:lang,detail:scene.error.slice(0,320)})
+      } else {
+        const detail=checkHtml(body,lang==='widget-3d')
+        if (detail) failures.push({index:i+1,fingerprint:fp,type:lang,detail,script:true})
+      }
       return
     }
     const result = validateFenceBody(body)
     if (!result.ok) {
-      failures.push({ index: i + 1, fingerprint: fp, type: result.type, detail: result.detail, excerpt: body.trim().slice(0, 160).replace(/\s+/g, ' ') })
+      failures.push({ index: i + 1, fingerprint: fp, type: result.type, detail: result.detail.slice(0,320) })
     }
   })
   return failures
@@ -87,10 +113,10 @@ export function planRepair(text: string, corrected: ReadonlySet<string>): FenceF
 
 /** 组装 steer 的修正消息（模型看到的文本）。 */
 export function buildCorrection(failures: readonly FenceFailure[]): string {
+  failures=failures.slice(0,maxFailures)
   const list = failures.map((f) => [
     `fence=${f.index} fingerprint=${f.fingerprint} type=${f.type}`,
-    `error=${f.detail}`,
-    `excerpt=${f.excerpt}`,
+    `error=${f.detail.slice(0,320).replace(/\s+/g,' ')}`,
   ].join('\n')).join('\n\n')
   return [
     `[widget-repair ${failures.map((f) => '#' + f.fingerprint).join(' ')}]`,
@@ -99,7 +125,8 @@ export function buildCorrection(failures: readonly FenceFailure[]): string {
     '',
     list,
     '',
-    ...failures.some(f=>f.type==='widget-3d') ? ['widget-3d 用 {"preset":"solar"}、{"preset":"knot"}、{"preset":"cube-section"}、{"preset":"octahedron"}、{"preset":"cube-tetrahedron"}、{"preset":"square-overlap"} 或包含 objects 的 JSON。links 从 0 编号。'] : [],
-    '普通 widget 的 type 使用 math/circuit/plot/sine/damping/binary-search/hanoi/card/graph/mindmap/prims/program。program.src 返回图元数组。',
+    ...failures.some(f=>f.script) ? ['保留标题、全部交互和读数，给出完整可运行的演示。先初始化数据再创建视图、绑定事件、首次渲染。未采样时显示占位符，按阶段计算。核对首尾两项，编号和数组下标分开，乱序或倒序用唯一编号建立 Map 并校验缺项。不要仅用可选链或吞错来掩盖缺失数据。'] : [],
+    ...failures.some(f=>!f.script && f.type==='widget-3d') ? ['widget-3d 用 {"preset":"solar"}、{"preset":"knot"}、{"preset":"cube-section"}、{"preset":"octahedron"}、{"preset":"cube-tetrahedron"}、{"preset":"square-overlap"} 或包含 objects 的 JSON。links 从 0 编号。'] : [],
+    ...failures.some(f=>!f.script && f.type!=='widget-3d') ? ['普通 widget 的 type 使用 '+[...FENCE_TYPES].join('/')+'。program.src 返回图元数组。'] : [],
   ].join('\n')
 }

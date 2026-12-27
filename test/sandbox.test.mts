@@ -33,6 +33,22 @@ for(let i=2;i<52;i++){
   assert.deepEqual(await next,{ok:true,json:calls[i]})
 }
 assert.deepEqual([adds,removes],[1,0])
+const sent:{id:string;kind:string}[]=[]
+child.postMessage=(m)=>sent.push(m)
+const abort=new AbortController()
+const cancelled=sandbox.run('leave',1000,[],{},abort.signal)
+const neighbour=sandbox.run('visible',1000)
+await Promise.resolve()
+abort.abort()
+assert.deepEqual(sent.map(m=>m.kind),['run','run','cancel'])
+assert.equal(sent[2].id,sent[0].id)
+assert.deepEqual(await cancelled,{ok:false,reason:'已取消'})
+finish(sent[0].id) // A late reply cannot leak into the other card.
+finish(sent[1].id)
+assert.deepEqual(await neighbour,{ok:true,json:sent[1].id})
+assert.equal(main.querySelector('iframe')?.contentWindow,child)
+assert.equal((await sandbox.run('never queued',1000,[],{},abort.signal)).ok,false)
+assert.equal(sent.length,3)
 const pending=sandbox.run('pending',1000)
 await Promise.resolve()
 sandbox.dispose()

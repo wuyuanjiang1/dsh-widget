@@ -5,10 +5,20 @@ import { createContext, useContext, useLayoutEffect, useRef, useState } from 're
 // No provider (old host or anonymous fence) is exactly local useState.
 export type Selection = {
   initial: Record<string,unknown>
+  baseline?: unknown
   change: (name:string,value:unknown)=>void
+  // An advancing clock can update an open readout without continuously
+  // editing the stored version. The view commits on user action or share.
+  preview?: (name:string,value:unknown)=>void
   onShare?: (pause:()=>void)=>()=>void
 }
 export const SelectionContext = createContext<Selection | null>(null)
+
+// The footer owns this control. The plot reads the pinned parameters without
+// remounting its sliders or losing the point fixed by pointer/keyboard.
+export function useBaseline() {
+  return useContext(SelectionContext)?.baseline
+}
 
 // Freeze a running demonstration at the exact step the user is sharing.
 // An automatic next step would otherwise invalidate the editable draft.

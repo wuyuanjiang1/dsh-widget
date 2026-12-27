@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>卡片主题跟随回归</title>
+<style>
+  :root {
+    color-scheme:light; --dsw-alias-label-primary:#0f1115; --dsw-alias-label-secondary:#61666b;
+    --dsw-alias-border-l2:#0000001a; --dsw-alias-bg-layer-1:#ffffff; --dsw-alias-button-info-fill:#4176e6;
+  }
+  :root.dark {
+    color-scheme:dark; --dsw-alias-label-primary:#f9fafb; --dsw-alias-label-secondary:#cfd3d6;
+    --dsw-alias-border-l2:#ffffff1f; --dsw-alias-bg-layer-1:#1a1d24; --dsw-alias-button-info-fill:#7aaaff;
+  }
+  body { margin:24px auto; max-width:620px; padding:12px; font:14px/1.5 system-ui,sans-serif }
+  .md-code-block pre { display:none }
+  #report { white-space:pre-wrap }
+</style>
+<h1>卡片主题跟随</h1>
+<p id="report">运行中…</p>
+<div class="md-code-block"><pre><code>{"type":"prims","items":[{"p":"circle","cx":120,"cy":85,"r":40,"stroke":"primary","fill":"none","sw":3},{"p":"text","x":120,"y":89,"t":"读数","anchor":"middle","size":14,"color":"text"}]}</code></pre></div>
+<script type="module" src="./dist/rig.js"></script>
+<script type="module">
+  const report=document.querySelector('#report')
+  const tick=()=>new Promise(resolve=>setTimeout(resolve,60))
+  try {
+    for(let i=0; i<100 && !document.querySelector('svg.wt-prims'); i++) await tick()
+    const root=document.querySelector('.wt-root')
+    if (!root) throw Error('没有生成图形。请先运行 npm run build:rig。')
+    const read=()=>({
+      accent:getComputedStyle(root.querySelector('.wt-prims circle')).stroke,
+      text:getComputedStyle(root.querySelector('.wt-prims text')).fill,
+      paper:getComputedStyle(root).backgroundColor,
+      border:getComputedStyle(root).borderColor
+    })
+    const light=read()
+    document.documentElement.classList.add('dark')
+    await tick()
+    const dark=read()
+    if (light.accent!=='rgb(65, 118, 230)' || dark.accent!=='rgb(122, 170, 255)' ||
+        light.text!=='rgb(15, 17, 21)' || dark.text!=='rgb(249, 250, 251)' ||
+        light.paper===dark.paper || light.border===dark.border)
+      throw Error(JSON.stringify({light,dark}))
+    document.documentElement.classList.remove('dark')
+    await tick()
+    if (root!==document.querySelector('.wt-root') || JSON.stringify(read())!==JSON.stringify(light))
+      throw Error('切回浅色后卡片重建或颜色没有恢复')
+    report.textContent='PASS　强调色、文字、背景、边框随主题切换并还原，卡片实例未改变。'
+    document.body.dataset.result='pass'
+  } catch (error) {
+    report.textContent='FAIL　'+error.message
+    document.body.dataset.result='fail'
+  }
+</script>
+</html>

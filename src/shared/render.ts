@@ -1,11 +1,13 @@
 import { validateWidget } from './protocol.ts'
 import { validateGraph, type GraphResult } from './graph.ts'
 import { parseScene } from './scene.ts'
+import { validateFlow } from './flow.ts'
+import { validatePinout } from './pinout.ts'
 import { sharedRevision, validRevision, type Revision } from './revision.ts'
 
-export const FENCE_TYPES = new Set(['math', 'circuit', 'plot', 'sine', 'binary-search', 'hanoi', 'damping', 'card', 'graph', 'mindmap', 'prims', 'program'])
+export const FENCE_TYPES = new Set(['math', 'circuit', 'plot', 'sine', 'binary-search', 'hanoi', 'damping', 'card', 'graph', 'mindmap', 'prims', 'program', 'pinout', 'flow'])
 export const TOOL = 'widget_render'
-export type Card = { card: typeof TOOL; id: string; title: string; kind: 'plot' | 'binary-search' | 'hanoi' | 'damping' | 'mindmap' | 'scene'; code: string; update?:Revision }
+export type Card = { card: typeof TOOL; id: string; title: string; kind: 'plot' | 'binary-search' | 'hanoi' | 'damping' | 'mindmap' | 'scene' | 'pinout' | 'flow'; code: string; update?:Revision }
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const label = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0
 const only = (v: Record<string, unknown>, keys: string[]) => Object.keys(v).every(k => keys.includes(k))
@@ -62,8 +64,18 @@ export function prepareCard(input: unknown): Card | string {
     if (!result.ok) return result.error
     return card('mindmap',result.spec)
   }
+  if (spec.type === 'flow') {
+    const checked = validateFlow(spec,title)
+    return checked.ok ? card('flow',checked.spec) : checked.error
+  }
+  if (spec.type === 'pinout') {
+    const result = validatePinout(spec)
+    if (!result.ok) return result.error
+    // Keep presets compact in history. Revalidate all fields on replay.
+    return card('pinout',{...spec,title})
+  }
   if (spec.type !== 'plot' && spec.type !== 'sine' && spec.type !== 'binary-search' && spec.type !== 'hanoi' && spec.type !== 'damping') {
-    return '仅支持 plot、sine、damping、binary-search、hanoi、mindmap 或 preset。自定义示例请使用 widget 围栏'
+    return '仅支持 plot、sine、damping、binary-search、hanoi、mindmap、pinout、flow 或 preset。自定义示例请使用 widget 围栏'
   }
   if ('state' in spec || 'width' in spec || 'height' in spec) return '工具不接收 state、width 或 height，曲线滑块请用 params'
   const result = validateWidget({...spec,title})
@@ -89,7 +101,7 @@ export function readCard(value: unknown): Card | null {
     if (value.kind === 'scene' && 'preset' in spec && parseScene(value.code)?.ok) {
       return {card:TOOL,id:value.id,title:value.title,kind:'scene',code:JSON.stringify(spec)}
     }
-    if ((value.kind === 'plot' || value.kind === 'binary-search' || value.kind === 'hanoi' || value.kind === 'damping') && spec.type === value.kind && !('preset' in spec)) {
+    if ((value.kind === 'plot' || value.kind === 'binary-search' || value.kind === 'hanoi' || value.kind === 'damping' || value.kind === 'pinout' || value.kind === 'flow') && spec.type === value.kind && !('preset' in spec)) {
       const { title: _, ...plot } = spec
       const checked = prepareCard({ id:value.id, title:value.title, spec:plot })
       return typeof checked === 'string' ? null : checked

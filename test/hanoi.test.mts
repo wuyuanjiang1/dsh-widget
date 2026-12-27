@@ -1,3 +1,4 @@
+import { cardCss } from '../src/client/card-styles.ts'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 
@@ -67,6 +68,9 @@ Object.assign(globalThis, {
 })
 w.IntersectionObserver = (globalThis as Record<string, unknown>).IntersectionObserver as never
 
+const theme = document.createElement('style')
+theme.textContent = cardCss
+document.head.appendChild(theme)
 const host = document.querySelector('main')!
 const root = createRoot(host)
 const card = () => host.querySelector('.wt-hanoi') as HTMLElement
@@ -128,6 +132,8 @@ try {
     await clickBtn('复位')
     await clickBtn('自动播放')
     assert.equal(card().dataset.playing, 'true')
+    assert.equal(timers.size, 0)
+    await setIntersecting(true)
     assert.equal(timers.size, 1)
     await tickAll()
     assert.equal(stepOf(), 1)
@@ -164,7 +170,7 @@ try {
       const expected = disks === 0 ? 1 : disks === 20 ? 8 : disks
       assert.equal(card().dataset.disks, String(expected))
       assert.equal(card().dataset.step, '0')
-      const vb = card().querySelector('svg')!.getAttribute('viewBox')!.split(' ').map(Number)
+      const vb = card().querySelector('svg[role="img"]')!.getAttribute('viewBox')!.split(' ').map(Number)
       const [vx, vy, vw, vh] = vb as [number, number, number, number]
       assert.equal(vx, 0)
       assert.ok(vy === 0 && vw > 0 && vh > 0)
@@ -179,8 +185,8 @@ try {
           const halfStroke = Number(el.getAttribute('stroke-width') || 0) / 2
           assert.ok(x - halfStroke >= colLeft, `${peg} 列 ${el.getAttribute('data-disk') || 'base'} 左越界: ${x - halfStroke} < ${colLeft}`)
           assert.ok(x + w + halfStroke <= colRight, `${peg} 列 ${el.getAttribute('data-disk') || 'base'} 右越界: ${x + w + halfStroke} > ${colRight}`)
-          // 模拟 320px 外框（内边距 12px×2 → 内容宽 296px）等比缩放后的像素范围
-          const scale = 296 / vw
+          // 模拟 320px 外框（边框 1px 与内边距 16px 各两侧）等比缩放后的像素范围
+          const scale = 286 / vw
           assert.ok((x - halfStroke - colLeft) * scale >= 0 && (colRight - (x + w + halfStroke)) * scale >= 0)
         }
         bases.filter((b) => b.getAttribute('data-base') === peg).forEach(inColumn)
@@ -188,7 +194,7 @@ try {
       }
       // 不注入全局 <style>
       assert.equal(host.querySelector('style'), null)
-      assert.equal(card().style.width, '100%')
+      assert.equal(w.getComputedStyle(card()).width, '100%')
     }
   })
 

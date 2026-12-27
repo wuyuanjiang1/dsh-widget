@@ -2,6 +2,7 @@
  * 三个受控渲染组件。输入类型来自 protocol.ts（已通过 validateWidget）。
  * 不接收任意 HTML/JS；所有交互都是本地状态，只有 action 走 onAction 回传。
  */
+import { CardHeader, Icon } from './card-ui.tsx'
 import { createElement as h, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Circuit, Card, CircuitPin } from '../shared/protocol.ts'
 import { evalLogic } from '../shared/protocol.ts'
@@ -71,7 +72,7 @@ export function CircuitView({ spec, onAction }: { spec: Circuit; onAction: (acti
     setSent(false)
   }
   return h('div', { className: 'wt-root' },
-    spec.title ? h('div', { className: 'wt-title' }, spec.title) : null,
+    spec.title ? h(CardHeader, {icon:'circuit', title:spec.title}) : null,
     h('div', { className: 'wt-sub' }, isMux ? '点击左侧引脚选通，输出随之变化' : '点击左侧引脚翻转电平，输出按逻辑表达式实时计算'),
     h('div', { className: 'wt-wrap' },
       h('svg', { className: 'wt-wires', ref: svgRef }, paths.map((p, i) => h('path', { key: i, d: p.d, className: p.cls }))),
@@ -81,7 +82,7 @@ export function CircuitView({ spec, onAction }: { spec: Circuit; onAction: (acti
       h('div', { className: 'wt-outs' }, spec.outputs.map((p, i) => h('div', { key: i, className: `wt-out${outVals[i] ? ' lit' : ''}`, 'data-side': 'right', 'data-lit': outVals[i] ? '1' : '0' },
         h('span', { className: 'pt' }), h('span', { className: 'lamp' }), h('span', { className: 'nm' }, p.label), h('span', { className: 'v' }, String(outVals[i]))))),
     ),
-    spec.action ? h('div', { className: 'wt-actions' }, h('button', { className: 'wt-btn wt-primary', onClick: () => { onAction(spec.action!, { inputs: vals, outputs: outVals, selected: isMux ? spec.inputs[sel]?.label : undefined }); setSent(true) } }, '把当前状态发给模型'), sent ? h('span', { className: 'wt-sent' }, '已发送') : null) : null,
+    spec.action ? h('div', { className: 'wt-actions' }, h('button', { type:'button', className: 'wt-btn wt-primary', onClick: () => { onAction(spec.action!, { inputs: vals, outputs: outVals, selected: isMux ? spec.inputs[sel]?.label : undefined }); setSent(true) } }, h(Icon, {name:'send'}), '发送当前状态给模型'), sent ? h('span', { className: 'wt-sent' }, '已发送') : null) : null,
     h(Tag),
   )
 }
@@ -96,7 +97,7 @@ export function CardView({ spec, onAction }: { spec: Card; onAction: (action: st
   return h('div', { className: `wt-root wt-card ${spec.tone}` },
     spec.title ? h('div', { className: 'wt-title' }, spec.title) : null,
     h('div', { className: 'wt-body' }, spec.body),
-    spec.buttons?.length ? h('div', { className: 'wt-actions' }, spec.buttons.map((b, i) => h('button', { key: i, className: `wt-btn${i === 0 ? ' wt-primary' : ''}`, onClick: () => { onAction(b.action, b.payload??{}); setSent(b.label) } }, b.label)), sent ? h('span', { className: 'wt-sent' }, `已发送「${sent}」`) : null) : null,
+    spec.buttons?.length ? h('div', { className: 'wt-actions' }, spec.buttons.map((b, i) => h('button', { key: i, type:'button', title:'发送给模型', className: `wt-btn${i === 0 ? ' wt-primary' : ''}`, onClick: () => { onAction(b.action, b.payload??{}); setSent(b.label) } }, h(Icon, {name:'send'}), b.label)), sent ? h('span', { className: 'wt-sent' }, `已发送「${sent}」`) : null) : null,
     h(Tag),
   )
 }

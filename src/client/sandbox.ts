@@ -64,12 +64,36 @@ function bootstrap(): string {
     '  try {',
     '  var WORKER_SRC = ' + worker + ';',
     '  var url = URL.createObjectURL(new Blob([WORKER_SRC], { type: "text/javascript" }));',
-    '  var w = new Worker(url);',
-    '  w.onmessage = function (e) { parent.postMessage(e.data, "*"); };',
-    '  w.onerror = function (e) { parent.postMessage({ __wt: 1, kind: "result", ok: false, error: "worker 启动失败：" + String((e && e.message) || e) }, "*"); };',
+    // One worker already runs jobs sequentially. Queue in the iframe so we
+    // can discard a hidden job without losing a visible neighbour's request.
+    '  var w, active, queue = [];',
+    '  function stop() { if (w) w.terminate(); w = null; active = null; }',
+    '  function next() {',
+    '    if (active || !queue.length) return;',
+    '    active = queue.shift();',
+    '    if (!w) {',
+    '      w = new Worker(url);',
+    '      w.onmessage = function (e) {',
+    '        if (this !== w || !active || !e.data || e.data.id !== active.id || e.data.kind !== "result") return;',
+    '        parent.postMessage(e.data, "*"); active = null; next();',
+    '      };',
+    '      w.onerror = function (e) {',
+    '        if (this !== w || !active) return;',
+    '        parent.postMessage({ __wt: 1, kind: "result", id: active.id, ok: false, error: "worker 启动失败：" + e.message }, "*");',
+    '        stop(); next();',
+    '      };',
+    '    }',
+    '    w.postMessage(active);',
+    '  }',
     '  window.addEventListener("message", function (ev) {',
     '    var m = ev.data || {};',
-    '    if (m.__wt === 1 && m.kind === "run") w.postMessage({ kind: "run", id: m.id, src: m.src, names: m.names, values: m.values });',
+    '    if (ev.source !== parent || m.__wt !== 1) return;',
+    '    if (m.kind === "run") queue.push(m);',
+    '    if (m.kind === "cancel") {',
+    '      if (active && active.id === m.id) stop();',
+    '      else queue = queue.filter(function(job) { return job.id !== m.id; });',
+    '    }',
+    '    next();',
     '  });',
     '  parent.postMessage({ __wt: 1, kind: "ready" }, "*");',
     '} catch (err) {',
@@ -85,7 +109,7 @@ let seq = 0
 
 /** 一个可复用的沙箱会话：iframe + Worker 只建一次，后续 run 复用（拖动滑块不重建）。 */
 export type Sandbox = {
-  run: (src: string, timeoutMs: number, names?: string[], values?: Record<string, number | string>) => Promise<RunResult>
+  run: (src: string, timeoutMs: number, names?: string[], values?: Record<string, number | string>, signal?: AbortSignal) => Promise<RunResult>
   dispose: () => void
 }
 
@@ -143,21 +167,34 @@ export function createSandbox(container: HTMLElement): Sandbox {
   }
 
   return {
-    async run(src, timeoutMs, names = [], values = {}) {
+    async run(src, timeoutMs, names = [], values = {}, signal) {
       if (disposed) return { ok: false, reason: '沙箱已销毁' }
+      if (signal?.aborted) return { ok:false, reason:'已取消' }
       // 同一个 iframe 只等待一次启动，销毁时也释放所有正在等待的调用。
       const started = boot()
       if (!await started || started !== ready || !iframe?.contentWindow)
         return { ok: false, reason: disposed ? '沙箱已销毁' : '沙箱引导超时' }
+      if (signal?.aborted) return { ok:false, reason:'已取消' }
       const target = iframe.contentWindow
       const id = 'wt' + (++seq) + Math.random().toString(36).slice(2, 8)
-      return new Promise<RunResult>((resolve) => {
+      return new Promise<RunResult>((done) => {
+        const resolve=(result:RunResult)=>{
+          signal?.removeEventListener('abort',cancel)
+          done(result)
+        }
+        const cancel=()=>{
+          if (!pending.delete(id)) return
+          clearTimeout(timer)
+          resolve({ ok:false, reason:'已取消' })
+          target.postMessage({ __wt:1, kind:'cancel', id }, '*')
+        }
         const timer = setTimeout(() => {
           pending.delete(id)
           resolve({ ok: false, reason: `超时 ${timeoutMs}ms，沙箱已终止` })
           destroy()
         }, timeoutMs + 200)
         pending.set(id, { resolve, timer })
+        signal?.addEventListener('abort',cancel,{once:true})
         try {
           target.postMessage({ __wt: 1, kind: 'run', id, src, names, values }, '*')
         } catch (error) {
@@ -185,8 +222,7 @@ export async function runProgram(container: HTMLElement, src: string, timeoutMs:
 
 let shared: Sandbox | null = null
 let sharedHost: HTMLDivElement | null = null
-let sharedLastUsed = 0
-let sharedReaper: ReturnType<typeof setInterval> | null = null
+let sharedReaper: ReturnType<typeof setTimeout> | null = null
 
 const IDLE_MS = 60_000
 
@@ -195,24 +231,19 @@ const IDLE_MS = 60_000
  * 之前每张卡各建一个 iframe/Worker，卡片被重挂时会不停新建 → V8 反复编译、CPU 打满。
  */
 export function getSharedSandbox(): Sandbox {
-  if (shared !== null) { sharedLastUsed = Date.now(); return shared }
+  if (sharedReaper !== null) clearTimeout(sharedReaper)
+  sharedReaper = setTimeout(disposeSharedSandbox, IDLE_MS)
+  if (shared !== null) return shared
   sharedHost = document.createElement('div')
   sharedHost.setAttribute('aria-hidden', 'true')
   sharedHost.style.cssText = 'position:absolute;left:-9999px;top:0;width:1px;height:1px;overflow:hidden'
   document.body.appendChild(sharedHost)
   shared = createSandbox(sharedHost)
-  sharedLastUsed = Date.now()
-  if (sharedReaper !== null) clearInterval(sharedReaper)
-  sharedReaper = setInterval(() => {
-    if (shared === null) return
-    if (Date.now() - sharedLastUsed < IDLE_MS) return
-    disposeSharedSandbox()
-  }, 15_000)
   return shared
 }
 
 export function disposeSharedSandbox(): void {
-  if (sharedReaper !== null) clearInterval(sharedReaper)
+  if (sharedReaper !== null) clearTimeout(sharedReaper)
   sharedReaper = null
   shared?.dispose()
   shared = null

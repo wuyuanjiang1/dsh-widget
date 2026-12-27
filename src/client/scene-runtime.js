@@ -155,15 +155,17 @@ const style = `
 .d3-legend:empty{display:none}
 .d3-legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
 .d3-legend output{margin-left:auto}
-.d3-controls{border-top:1px solid var(--line);padding:12px;gap:8px}
-.d3-controls button,.d3-controls select{padding:5px 11px;font-size:13px;min-height:32px}
-.d3-controls [aria-pressed=true]{background:var(--ink);color:light-dark(white,#202020)}
+.d3-controls{border-top:1px solid color-mix(in srgb,var(--line) 68%,transparent);padding:10px 16px;gap:6px}
+.d3-controls button,.d3-controls select,.d3-tabs button{padding:5px 10px;font-size:13px;font-weight:500;line-height:18px;min-height:32px}
+.d3-controls [aria-pressed=true],.d3-tabs button[aria-pressed=true]{
+  background:color-mix(in srgb,var(--accent) 10%,transparent);
+  color:color-mix(in srgb,var(--accent) 77%,var(--ink));border-color:transparent
+}
+.d3-controls button:focus-visible,.d3-tabs button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .d3-controls button:disabled{opacity:.4;cursor:default}
 .d3-controls small{color:var(--muted);font-size:12px}
 .d3-lesson{padding:12px 16px;display:grid;gap:10px;font-size:13px}
 .d3-tabs,.d3-slice,.d3-daylight{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.d3-tabs button{padding:4px 10px}
-.d3-tabs button[aria-pressed=true]{background:var(--ink);color:light-dark(white,#202020)}
 .d3-tabs span,.d3-daylight small{color:var(--muted);font-size:12px}
 .d3-daylight{column-gap:18px;font-variant-numeric:tabular-nums}
 .d3-hours{display:flex;gap:8px;align-items:center;flex:1 1 196px}
@@ -172,7 +174,7 @@ const style = `
 .d3-hours-track div{height:100%;background:#f2b441}
 .d3-slice input{flex:1;min-width:90px;margin:0}
 .d3-slice output{min-width:130px;text-align:right}
-.d3-tabs strong{margin-left:auto;color:var(--accent)}
+.d3-tabs strong{margin-left:auto;color:var(--ink);font-weight:550}
 @media(max-width:480px){
   .d3-tabs{gap:5px}
   .d3-tabs button{padding:4px 7px}
@@ -281,10 +283,16 @@ function mount(options) {
   camera.far=radius*40
   controls.update()
   controls.saveState()
+  let width=0, height=0, appliedZoom=0
   function resize() {
     const w=stage.clientWidth,h=stage.clientHeight
     if (!w || !h) return
-    renderer.setSize(w,h)
+    if (width!==w || height!==h) {
+      width=w
+      height=h
+      renderer.setSize(w,h)
+    } else if (zoom===appliedZoom) return
+    appliedZoom=zoom
     camera.aspect=w/h
     camera.zoom=Math.min(1,camera.aspect)*zoom*(orbits?1.10:1)
     camera.updateProjectionMatrix()
@@ -293,8 +301,9 @@ function mount(options) {
   function tick(t) {
     frame=null
     if (!playing) return
-    // Planetary motion needs no more than 30 redraws/s, even on a 120 Hz screen.
-    if (orbits && last!==null && t-last<32) {
+    // Limit automatic WebGL work on high-refresh displays. Keep pointer
+    // changes immediate and integrate the full interval between draws.
+    if (last!==null && t-last<1000/30-.5) {
       frame=requestAnimationFrame(tick)
       return
     }

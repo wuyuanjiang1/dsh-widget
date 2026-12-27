@@ -67,9 +67,10 @@ export class Selections {
   persistent(ref:string) { return !!this.disk && !this.failed.has(ref) }
   key(ref:string) { return this.prefix+ref }
 
-  constructor(session:string) {
+  // An anonymous fence owns a private, memory-only store for its lifetime.
+  constructor(session:string|null) {
     this.prefix='dsh-widget:selection:1:'+JSON.stringify(session)+':'
-    try { this.disk=window.localStorage } catch { this.disk=null }
+    try { this.disk=session===null?null:window.localStorage } catch { this.disk=null }
   }
   private refresh(ref:string) {
     if (!this.disk || !isKey(ref)) return false
@@ -92,7 +93,7 @@ export class Selections {
     } else if (e.key.startsWith(this.prefix) && this.refresh(e.key.slice(this.prefix.length))) this.notify()
   }
   subscribe=(fn:Listener)=>{
-    if (!this.listeners.size) {
+    if (this.disk && !this.listeners.size) {
       window.addEventListener('storage',this.onStorage)
       for (const ref of this.raw.keys()) this.refresh(ref)
     }

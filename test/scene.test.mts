@@ -55,6 +55,8 @@ const examples = [...skill.matchAll(/^```widget-3d .+\n([\s\S]+?)\n```$/gm)].map
 const modes = new Set<string>()
 function simulate(code:string,webgl=true) {
   let scene:THREE.Scene, camera:THREE.Camera
+  const work={draws:0,resizes:0}
+  let stageResize=()=>{}
   const frames = new Map<number,FrameRequestCallback>()
   let next=0
   const dom = new JSDOM(demoDocument(code,true),{runScripts:'dangerously',beforeParse(w){
@@ -63,10 +65,13 @@ function simulate(code:string,webgl=true) {
     const context = {createRadialGradient:()=>({addColorStop(){}}),fillRect(){}}
     w.HTMLCanvasElement.prototype.getContext = ((kind:string)=>kind==='2d'?context:webgl?{}:null) as any
     Object.defineProperties(w.HTMLElement.prototype,{clientWidth:{get:()=>640},clientHeight:{get:()=>320}})
-    Object.assign(w,{ResizeObserver:class {observe(){}},THREE:{...THREE,
+    Object.assign(w,{ResizeObserver:class {
+      constructor(public callback:()=>void) {}
+      observe(el:HTMLElement){if(el.classList.contains('d3-stage'))stageResize=this.callback}
+    },THREE:{...THREE,
       WebGLRenderer:class {
-        setPixelRatio(){} setSize(){}
-        render(s:THREE.Scene,c:THREE.Camera){scene=s;camera=c;s.updateMatrixWorld();assert.ok(c.position.length()>0)}
+        setPixelRatio(){} setSize(){work.resizes++}
+        render(s:THREE.Scene,c:THREE.Camera){work.draws++;scene=s;camera=c;s.updateMatrixWorld();assert.ok(c.position.length()>0)}
       },
       OrbitControls:class { update(){} saveState(){} reset(){} addEventListener(){} },
     }})
@@ -83,7 +88,28 @@ function simulate(code:string,webgl=true) {
     frames.clear()
     for (const fn of pending) fn(t)
   }
-  return {doc,click,advance,frames,scene:()=>scene!,camera:()=>camera!,close:()=>dom.window.close()}
+  return {doc,click,advance,frames,work,stageResize,scene:()=>scene!,camera:()=>camera!,close:()=>dom.window.close()}
+}
+{
+  const sample=simulate('{"preset":"knot"}')
+  const {advance,click,work}=sample
+  const first=work.draws
+  assert.equal(work.resizes,1)
+  sample.stageResize()
+  assert.equal(work.draws,first)
+  assert.equal(work.resizes,1)
+  click('旋转')
+  for (let i=0;i<120;i++) advance(i*1000/120)
+  assert.equal(work.draws-first,30,'120 Hz display should only need 30 automatic draws')
+  click('暂停')
+  advance(1500)
+  assert.equal(work.draws-first,30)
+  const zoom=sample.camera().zoom
+  click('+')
+  assert.ok(sample.camera().zoom>zoom)
+  assert.equal(work.draws-first,31,'manual view changes are immediate')
+  assert.equal(work.resizes,1,'zoom must not reallocate the drawing buffer')
+  sample.close()
 }
 // Two halves start together and move apart. Fit their tips without
 // pre-running the model callback or changing zoom on each tick.

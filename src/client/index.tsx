@@ -1,5 +1,6 @@
 /** Native Chat fence layers. The DOM adapter is for older DSH hosts without a fence slot. */
 import { registerCards, type Host } from './tool-card.tsx'
+import { createDemoDock } from './demo-dock.tsx'
 import { draftFor } from './draft.ts'
 import { SelectionFrame, type CardBinding } from './selection-frame.tsx'
 import { selectionSpec } from './selection-spec.ts'
@@ -13,12 +14,16 @@ import type { GraphSpec } from '../shared/graph.ts'
 import { validatePrims, type Prim } from '../shared/prims.ts'
 import { validateProgram, type Program } from '../shared/program.ts'
 import { parseFirstJson } from '../shared/loose-json.ts'
+import { FlowView } from './flow-view.tsx'
+import { validateFlow, type Flow } from '../shared/flow.ts'
+import { PinoutView } from './pinout-view.tsx'
+import { validatePinout, type Pinout } from '../shared/pinout.ts'
 import { HanoiView } from './hanoi-view.tsx'
 import { CircuitView, PlotView, SearchView, DampingView, CardView, Diagnostic, GraphView, PrimView, ProgramView } from './views.tsx'
 import { MathView } from './math-view.tsx'
 import { cssWithLogic as css, tagCss } from './styles.ts'
 
-type Widget = BaseWidget | Program | GraphSpec | {type:'prims';prims:Prim[];state?:unknown}
+type Widget = BaseWidget | Flow | Pinout | Program | GraphSpec | {type:'prims';prims:Prim[];state?:unknown}
 
 const MOUNT_ATTR = 'data-widget-mounted'
 /** 已确认不是 widget 且消息已稳定：打标记，后续扫描直接跳过（避免每秒重复 JSON.parse） */
@@ -56,6 +61,10 @@ function widgetOf(body: string): { widget: Widget } | { error: string } | null {
   if (typeof parsed !== 'object' || parsed === null || typeof (parsed as { type?: unknown }).type !== 'string') return null
   const type = (parsed as { type:string }).type
   if (!FENCE_TYPES.has(type)) return null
+  if (type === 'pinout' || type === 'flow') {
+    const r = type === 'flow' ? validateFlow(parsed) : validatePinout(parsed)
+    return r.ok ? { widget:r.spec } : { error:r.error }
+  }
   if (type === 'program') {
     const r = validateProgram(parsed)
     return r.ok ? { widget: r.program } : { error: r.error }
@@ -90,6 +99,8 @@ function renderWidget(w: Widget, onAction: (action: string, payload: Record<stri
       : w.type === 'circuit' ? h(CircuitView, { spec: w, onAction })
       : w.type === 'plot' ? h(PlotView, { spec: w })
       : w.type === 'damping' ? h(DampingView, { spec: w })
+      : w.type === 'flow' ? h(FlowView, {spec:w})
+      : w.type === 'pinout' ? h(PinoutView, {spec:w})
       : w.type === 'hanoi' ? h(HanoiView, { disks: w.disks, title: w.title })
       : w.type === 'binary-search' ? h(SearchView, { spec: w })
       : w.type === 'program' ? h(ProgramView, { spec: w })
@@ -239,11 +250,13 @@ function WidgetFence({code, streaming, children, onWidgetAction, binding, sessio
     // The native fence slot provides no message or turn ID. Do not conflate
     // two anonymous fences solely because their JSON happens to be the same.
     const id=typeof meta==='string' ? /(?:^|\s)id=([A-Za-z0-9_-]{1,48})(?=\s|$)/.exec(meta)?.[1] : undefined
-    const source=binding ?? (sessionId && id ? {sessionId,id,source:'fence\n'+body,appendToDraft,updatable:false} : undefined)
+    const source:CardBinding|undefined=binding ?? (sessionId && (id || result.widget.type==='flow')
+      ? {sessionId,id:id??'',source:'fence\n'+body,appendToDraft,updatable:false,temporary:!id} : undefined)
     if (!source) return view
     const spec=selectionSpec(result.widget)
     if (!spec) return view
     return h(SelectionFrame,{key:JSON.stringify([source.sessionId,source.source,source.id,source.update]),
+      width:result.widget.type==='plot'||result.widget.type==='program' ? result.widget.width : undefined,
       binding:source,spec,children:view})
   }
   return h('div', {className:'wt-host', key:body},h('style', null, css + tagCss),content())
@@ -264,7 +277,8 @@ export function apply(ctx: Context): () => void {
     const dispose = installDomFenceRenderer(send)
     return () => { dispose(); disposeSharedSandbox() }
   }
-  registerCards(ctx, WidgetFence)
+  const dock=createDemoDock(ctx)
+  registerCards(ctx, WidgetFence, dock)
   ctx.slots.inject(FENCE_SLOT, () => {
     native = true
     legacy?.()
@@ -274,7 +288,7 @@ export function apply(ctx: Context): () => void {
     const disposers = [
       register('widget', WidgetFence, id => ({appendToDraft:draftFor(ctx,id),onWidgetAction:(a:string,p:Record<string,unknown>)=>send(id,a,p)})),
       ...['widget-html','widget-3d'].map(key => register(key, DemoFence, id => ({
-        appendToDraft:draftFor(ctx,id),
+        appendToDraft:draftFor(ctx,id),dock,
         hooks: {interactivePreview:ctx.configForms.developerTools.enabled},
       }))),
     ]
@@ -282,5 +296,5 @@ export function apply(ctx: Context): () => void {
   })
   // Older hosts can still render JSON. Never infer executable HTML from the DOM.
   const timer = setTimeout(() => { if (!native) legacy = installDomFenceRenderer(send) }, 1500)
-  return () => { clearTimeout(timer); legacy?.(); disposeSharedSandbox() }
+  return () => { clearTimeout(timer); legacy?.(); dock.dispose(); disposeSharedSandbox() }
 }

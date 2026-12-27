@@ -35,12 +35,38 @@ for(const [,raw] of tool.guidance.text.matchAll(/(\{.+?\})(?=[，。])/g)) {
   const spec=JSON.parse(raw)
   const args={spec,title:'示例',id:'a'}
   const card=await tool.execute(args,{})
+  if (spec.type==='flow') {
+    const reply=tool.output.render(args,card)[0].text
+    assert.match(reply,/单步.*0\.1 秒/)
+    assert.match(reply,/复位.*清零并暂停/)
+    assert.match(reply,spec.mode==='line'?/工位分流 1 处（5）.*模拟堵塞.*清障/:/点击窗口停办或恢复/)
+  }
   kinds.add(spec.type || spec.preset)
   assert.deepEqual(receipt(card,[]),card)
   assert.deepEqual(receipt(null,tool.output.render(args,card),JSON.stringify(args)),card)
   if (spec.type) assert.equal(validateFenceBody(raw).ok,true)
 }
-assert.deepEqual(kinds,new Set(['plot','sine','mindmap','binary-search','damping','knot','solar','cube-section','hanoi','octahedron','cube-tetrahedron','square-overlap']))
+assert.deepEqual(kinds,new Set(['plot','sine','mindmap','pinout','flow','binary-search','damping','knot','solar','cube-section','hanoi','octahedron','cube-tetrahedron','square-overlap']))
+
+// A prediction must come from the same simulation as the actual card.
+const scan={id:'scan',title:'分拣',spec:{type:'flow',mode:'line',interval:0.5,travel:0.6,capacity:3,
+  stations:[{id:17,seconds:0.8,next:[8]},{id:43,seconds:2.6,next:[8]},{id:8,seconds:1.4}]}}
+const scanCard=await tool.execute(scan,{})
+const scanText=tool.output.render(scan,scanCard)[0].text
+assert.match(scanText,/入口直接供给 17、43/)
+assert.match(scanText,/预演.*第 30 秒时，累计投入 60，等候 31，在途 6，工位内 3，成品 20/)
+assert.match(scanText,/加工中 2 件、待转出 1 件/)
+assert.match(scanText,/最早达到容量（3 件）的传送带为 17→8，时间 5\.1 秒/)
+assert.equal(canEndWithCard('哪条带先满，具体第几秒？','43 号先满。',scanCard),false)
+assert.equal(canEndWithCard('只要一张图','',scanCard),true)
+const slow={...scan,spec:{...scan.spec,interval:30}}
+assert.match(tool.output.render(slow,await tool.execute(slow,{}))[0].text,/没有传送带达到容量/)
+const desk={id:'desk',title:'等候',spec:{type:'flow',mode:'queue',interval:1.5,autoplay:false,
+  stations:[{id:'A',seconds:5},{id:'B',seconds:8}]}}
+const deskText=tool.output.render(desk,await tool.execute(desk,{}))[0].text
+assert.match(deskText,/点「运行」开始.*第 30 秒时，总到达 20，等候 10，服务中 2，离开 8/)
+assert.doesNotMatch(deskText,/传送带|在途/)
+assert.match(deskText,/上次到达在 28\.6 秒，下次到达在 30\.1 秒/)
 
 assert.equal(compileExpr('-x^2+a1',['a1'])({x:3,a1:2}),-7)
 assert.equal(compileExpr('(-x)^2',[])({x:3}),9)
@@ -51,6 +77,23 @@ const plot={id:'wave',title:'振动',spec:{type:'plot',expr:'a*sin(x)',xMin:-6,x
 const map={id:'study',title:'摄影基础',spec:{type:'mindmap',root:'摄影',branches:[
   {label:'曝光',items:['快门','光圈']},{label:'构图',items:['留白','三分法']}]}}
 const solar={id:'orbit',title:'日地月',spec:{preset:'solar'}}
+// The pinout is one deliverable. A text-only instruction here would override
+// the skill precisely when the model is about to produce the experiment.
+const pins={id:'pins',title:'接线',spec:{type:'pinout',chip:'ADC0809-N',package:'PDIP-28'}}
+const pinCard=await tool.execute(pins,{})
+const pinResponse=tool.output.render(pins,pinCard)
+assert.match(pinResponse[0].text,/另需实验.*widget-html/)
+assert.doesNotMatch(pinResponse[0].text,/只用正文/)
+assert.deepEqual(receipt(null,pinResponse,JSON.stringify(pins)),pinCard)
+assert.ok(typeof pinCard!=='string' && pinCard.kind==='pinout')
+assert.equal(canEndWithCard('给我一张 ADC0809-N 的 PDIP-28 可点引脚图，只要图，不要电压仿真。','',pinCard),true)
+assert.equal(canEndWithCard('请给可点击的管脚图和八路采集实验。','接线表已附。',pinCard),false)
+assert.equal(canEndWithCard('一起做引脚图和转换过程。','8 脚是 D3。',pinCard),false)
+assert.equal(canEndWithCard('标出地址线并解释用途。','地址线选择输入通道。',pinCard),true)
+const graphResponse=tool.output.render(plot,await tool.execute(plot,{}))
+assert.match(graphResponse[0].text,/只用正文/)
+assert.doesNotMatch(graphResponse[0].text,/widget-html/)
+
 let finished=0
 const exec={concludeTurn:()=>finished++}
 const wave=await tool.execute(plot,exec)
@@ -272,6 +315,24 @@ await tryFinish('active','两个方案相差多少？','下图给出比较。',f
 await tryFinish('active','两个方案相差多少？','差 25 元，第二个方案更贵。',true)
 await tryFinish('active','Chart only.','',true)
 emit('other',event('turn/end'))
+// Replay a model requesting finish immediately after the pin diagram.
+// A separate voltage experiment is still owed even after a substantive sentence.
+for (const [question,expected] of [
+  ['帮我把 ADC0809 的 28 脚接法和电压实验都演示出来。',false],
+  ['只要可点的管脚图，不要电压实验。',true],
+] as const) {
+  const id='pinout-finish'
+  const before=finished
+  const input={...pins,finish:true}
+  emit(id,event('turn/start'))
+  emit(id,event('user/message',{source:{kind:'user'},content:text(question)}))
+  emit(id,event('assistant/message',{message:{content:text('D3 对应第 8 脚。')}}))
+  emit(id,call('pin',input))
+  await tool.execute(input,{...exec,agent:{session:{id}},callId:'pin'})
+  assert.equal(finished,before+Number(expected),question)
+  emit(id,result('pin',pinCard,false,pinResponse))
+  emit(id,event('turn/end'))
+}
 assert.match(content[0].text,/正文/)
 function corrections(request:string,reply=answer,extra:unknown[]=[],options={aborted:false,child:false}) {
   const session={id:'s',header:options.child ? {parentSession:'root'} : {}}

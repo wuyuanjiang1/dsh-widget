@@ -4,7 +4,7 @@
  *  lib/client.js  — Client 半（CJS，浏览器），走 window.__ModuleLoader__.load 协议
  * React / react-dom 保持 external，由宿主模块表提供，避免双 React。
  */
-import { rm, mkdir, copyFile } from 'node:fs/promises'
+import { rm, mkdir, copyFile, readFile, writeFile } from 'node:fs/promises'
 import { build } from 'tsdown'
 import { build as bundle } from 'esbuild'
 
@@ -49,4 +49,8 @@ await build({
   },
 })
 await copyFile('node_modules/three/LICENSE', 'lib/three-LICENSE.txt')
+await copyFile('node_modules/katex/LICENSE', 'lib/katex-LICENSE.txt')
+const parserLicenses = await Promise.all(['acorn','parse5','entities'].map(async name =>
+  name+'\n'+await readFile('node_modules/'+name+'/LICENSE','utf8')))
+await writeFile('lib/validation-LICENSE.txt',parserLicenses.join('\n\n'))
 console.log('built lib/index.js + lib/client.js')

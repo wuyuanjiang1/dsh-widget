@@ -6,6 +6,24 @@ import { apply } from '../lib/index.js'
 const bundle = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
 const fence = body => ['```widget', JSON.stringify(body), '```'].join('\n')
 
+// The real bundled provider must expose only one user-facing slash command.
+let provider
+apply({
+  inject(keys, setup) {
+    if (keys.includes('skills')) setup({skills:{ registerProvider(make) { provider=make() } }})
+  },
+  systemPrompt: { getSectionOrder: () => 0, section() {} },
+})
+const catalog = await provider.list()
+assert.deepEqual(catalog.map(x=>x.name),['widget','widget-lab'])
+assert.deepEqual(catalog.filter(x=>x.invocation.userInvocable).map(x=>x.name),['widget'])
+const [full,lab] = await Promise.all(catalog.map(x=>provider.get(x)))
+assert.equal(lab.invocation.modelInvocable,true)
+assert.equal(lab.name,'widget-lab')
+assert.ok(lab.content.includes('```widget-html'))
+assert.ok(full.content.includes('## 三维演示') && !lab.content.includes('## 三维演示'))
+assert.equal((await provider.get()).content,full.content)
+
 for (const config of [undefined, { runtimeCheck: true }, { runtimeCheck: false }]) {
   const handlers = new Map()
   const warnings = []
@@ -19,13 +37,14 @@ for (const config of [undefined, { runtimeCheck: true }, { runtimeCheck: false }
   const session = { id: 'widget-test' }
   const messages = []
   const agent = { session, steer: message => messages.push(message) }
-  function runTurn(turn, text) {
+  function runTurn(turn, text, {request='',aborted=false}={}) {
     const emit = handlers.get('session/event')
     emit(session, { type: 'turn/start', data: { turn } })
+    if (request) emit(session, { type: 'user/message',data:{source:{kind:'user'},content:[{type:'text',text:request}]}})
     emit(session, { type: 'assistant/message', data: { message: { content: [{ type: 'text', text }] } } })
     const stop = handlers.get('agent/turn-stopping')
-    stop({ agent, turn })
-    stop({ agent, turn })
+    stop({ agent, turn, signal:{aborted} })
+    stop({ agent, turn, signal:{aborted} })
     assert.deepEqual(warnings, [])
   }
 
@@ -40,6 +59,26 @@ for (const config of [undefined, { runtimeCheck: true }, { runtimeCheck: false }
   const diagnostic = messages[0].content[0].text
   assert.match(diagnostic, /fence=2 .*type=program/)
   assert.doesNotMatch(diagnostic, /client-only|fence=1 /)
+
+  const html=['```widget-html HIDDEN_TITLE','<script>globalThis.__unexpectedWidgetCall=1;',
+    'const data=[{n:1}];data[1].n; // HIDDEN_SOURCE','</script>','```'].join('\n')
+  runTurn(3,[fence({type:'damping',ratio:.2}),html,html].join('\n'))
+  assert.equal(globalThis.__unexpectedWidgetCall,undefined)
+  assert.equal(messages.length,2)
+  const feedback=messages[1].content[0].text
+  assert.match(feedback,/fence=2 .*type=widget-html/)
+  assert.match(feedback,/数组下标 1 越界/)
+  assert.doesNotMatch(feedback,/fence=[13] |HIDDEN|<script>|__unexpectedWidgetCall|excerpt=/)
+  runTurn(4,html,{aborted:true})
+  runTurn(5,html,{request:'只要文字解释这段代码'})
+  runTurn(6,html,{request:'原样输出这段示例，不要改写'})
+  runTurn(7,html.replace('widget-html','html'))
+  session.header={origin:'subagent'}
+  runTurn(8,html)
+  delete session.header
+  assert.equal(messages.length,2,'skip cancelled, text-only, quoted, ordinary HTML and child turns')
+  runTurn(9,html)
+  assert.equal(messages.length,3,'a new turn has an independent retry budget')
 }
 
 assert.doesNotMatch(bundle, /['"](?:node:)?vm['"]|\b(?:eval|Function|runInNewContext|runInContext)\s*\(|\bruntimeCheck\b/)

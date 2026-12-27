@@ -6,9 +6,11 @@
  *  - state.controls：开关/滑块/下拉（像手写 HTML 那样 state → compute → render）
  * 两者的当前值都作为变量注入沙箱；任一变 → 重新求值（共享沙箱 + 内存缓存 + 保留上一帧）。
  */
-import { createElement as h, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
+import { CardHeader } from './card-ui.tsx'
+import { observeActivity } from './activity.ts'
+import { createElement as h, useEffect, useMemo, useRef, useState } from 'react'
 import type { Program } from '../shared/program.ts'
-import { plotNumber as fmt } from '../shared/protocol.ts'
+import { ControlRow, Slider } from './controls.tsx'
 import type { Prim } from '../shared/prims.ts'
 import { validatePrimsPartial } from '../shared/prims.ts'
 import { validateState, type Control } from '../shared/state.ts'
@@ -41,8 +43,8 @@ const NO_CONTROLS: Control[] = []
 
 export function ProgramView({ spec }: { spec: Program }) {
   const host = useRef<HTMLDivElement>(null)
-  const [visible, setVisible] = useState(() => !document.hidden && typeof IntersectionObserver === 'undefined')
-  const inflightRef = useRef<{ key: string; result: Promise<RunResult> } | null>(null)
+  const [visible, setVisible] = useState(false)
+  const inflightRef = useRef<{ key: string; controller:AbortController; result: Promise<RunResult> } | null>(null)
   const settledKeyRef = useRef<string | null>(null)
   const hasPrimsRef = useRef(false)
 
@@ -69,21 +71,16 @@ export function ProgramView({ spec }: { spec: Program }) {
 
   const key = useMemo(() => spec.src + '|' + JSON.stringify(values), [spec.src, values])
 
+  useEffect(() => observeActivity(host.current!,setVisible), [])
+  // Cancel only on a committed visibility change or unmount. A slider
+  // change still shares the running task and coalesces the queued input.
   useEffect(() => {
-    let inView = typeof IntersectionObserver === 'undefined'
-    const sync = () => setVisible(inView && !document.hidden)
-    const observer = inView ? null : new IntersectionObserver(([entry]) => {
-      inView = entry.isIntersecting
-      sync()
-    })
-    observer?.observe(host.current!)
-    document.addEventListener('visibilitychange', sync)
-    sync()
-    return () => {
-      observer?.disconnect()
-      document.removeEventListener('visibilitychange', sync)
+    if (!visible) return
+    return ()=>{
+      inflightRef.current?.controller.abort()
+      inflightRef.current=null
     }
-  }, [])
+  }, [visible])
 
   useEffect(() => {
     if (!visible || settledKeyRef.current === key) return
@@ -118,15 +115,17 @@ export function ProgramView({ spec }: { spec: Program }) {
         if (!active()) return
       }
       // 快速从 A 切到 B 再回到 A 时，复用尚未返回的 A。
+      const controller=previous?.key === key ? previous.controller : new AbortController()
       const task = previous?.key === key ? previous : {
         key,
-        result: getSharedSandbox().run(spec.src, spec.timeoutMs, Object.keys(values), values)
+        controller,
+        result: getSharedSandbox().run(spec.src, spec.timeoutMs, Object.keys(values), values, controller.signal)
           .catch((error): RunResult => ({ ok: false, reason: String(error) })),
       }
       inflightRef.current = task
       const r = await task.result
       if (inflightRef.current === task) inflightRef.current = null
-      if (!active()) return
+      if (!active() || controller.signal.aborted) return
       if (!r.ok) { apply({ ok: false, reason: r.reason }); return }
       const parsed = parsePrims(r.json)
       if (parsed.ok) cacheSet(key, r.json)
@@ -141,7 +140,7 @@ export function ProgramView({ spec }: { spec: Program }) {
   // width 是卡片宽度上限；height 只是**画布**高度，卡片高度永远由内容决定（否则控件会溢出重叠）
   const widthStyle = spec.width !== undefined ? { maxWidth: spec.width + 'px' } : undefined
   return h('div', { ref: host, className: 'wt-root', style: widthStyle },
-    spec.title ? h('div', { className: 'wt-title' }, spec.title) : null,
+    spec.title ? h(CardHeader, {icon:'drawing', title:spec.title}) : null,
     spec.note !== undefined ? h('div', { className: 'wt-sub' }, spec.note) : null,
     prims !== null ? h(PrimView, { prims, state: spec.state, controls: false, bare: true, canvas: { width: spec.width, height: spec.height } }) : null,
     stateError !== null ? h('div', { className: 'wt-warn' }, `控件未生效（state 校验失败）：${stateError}`) : null,
@@ -152,38 +151,11 @@ export function ProgramView({ spec }: { spec: Program }) {
       h('div', { className: 'wt-diag' }, `program 渲染失败（bundle ${BUILD_TAG}）：${err}`),
       prims === null ? h('pre', { className: 'wt-src' }, spec.src) : null) : null,
     (spec.params.length > 0 || controls.length > 0) ? h('div', { className: 'wt-controls' },
-      spec.params.map((p) => h('label', { key: p.name, className: 'wt-slider' },
-        h('span', null, p.label ?? p.name),
-        h('input', { type: 'range', min: p.min, max: p.max, step: p.step, value: pv[p.name], onChange: (e) => { const v = +e.currentTarget.value; setPv((s) => ({ ...s, [p.name]: v })) } }),
-        h('span', { className: 'vv' }, fmt(pv[p.name] ?? p.value)),
-      )),
+      spec.params.map(p=>h(Slider, {
+        key:p.name, label:p.label??p.name, min:p.min, max:p.max, step:p.step, value:pv[p.name]??p.value,
+        onChange:v=>setPv(s=>({...s,[p.name]:v})),
+      })),
       controls.map((c) => h(ControlRow, { key: c.id, c, value: ctrl[c.id] ?? c.value, onChange: (v) => setCtrl((s) => ({ ...s, [c.id]: v })) })),
     ) : null,
   )
-}
-
-function ControlRow({ c, value, onChange }: { c: Control; value: number | string; onChange: (v: number | string) => void }) {
-  if (c.kind === 'buttons') {
-    return h('div', null,
-      c.label ? h('div', { className: 'wt-ctl-label' }, c.label) : null,
-      h('div', { className: 'wt-btns', style: { gridTemplateColumns: `repeat(${c.columns ?? 4}, 1fr)` } },
-        c.options.map((o) => h('button', {
-          key: String(o.value), type: 'button', 'aria-pressed': String(o.value === value),
-          onClick: () => onChange(o.value),
-        }, o.label))),
-    )
-  }
-  if (c.kind === 'switch') {
-    return h('label', { className: 'wt-slider' }, h('span', null, c.label ?? c.id),
-      h('input', { type: 'checkbox', checked: value === 1, onChange: (e) => onChange(e.currentTarget.checked ? 1 : 0) }),
-      h('span', { className: 'vv' }, value === 1 ? '1' : '0'))
-  }
-  if (c.kind === 'slider') {
-    return h('label', { className: 'wt-slider' }, h('span', null, c.label ?? c.id),
-      h('input', { type: 'range', min: c.min, max: c.max, step: c.step, value: value as number, onChange: (e) => { const v = +e.currentTarget.value; onChange(v) } }),
-      h('span', { className: 'vv' }, fmt(Number(value))))
-  }
-  return h('label', { className: 'wt-slider' }, h('span', null, c.label ?? c.id),
-    h('select', { value: String(value), onChange: (e: ChangeEvent<HTMLSelectElement>) => onChange(e.currentTarget.value) }, c.options.map((o) => h('option', { key: o, value: o }, o))),
-    h('span', { className: 'vv' }))
 }

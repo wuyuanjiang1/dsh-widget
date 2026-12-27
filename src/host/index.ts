@@ -37,11 +37,11 @@ export const Config = z?.object({
 
 export const SECTION_TEXT = `## widget 对话内交互图形
 
-优先遵守用户要求。只要文字、源码、文件时不附加组件。闲聊、口算、简单查值、翻译、改写和普通列表直接用文字。缺少必要数据先询问，不编造。解释题先回答再交付图。用曲线回答具体数值或差额时，先用 widget_render 指定 at 获取读数，再依据读数写正文。优先用声明式工具 widget_render，不重复交付。若工具不可用或需要自定义图形，先加载 widget 技能，再直接输出完整围栏和一句操作提示。单纯交付对话内图形时，不查源码、不读写文件、不运行 shell。
+优先遵守用户要求。只要文字、源码、文件时不附加组件。闲聊、口算、简单查值、翻译、改写和普通列表直接用文字。缺少必要数据先询问，不编造。解释题先回答再交付图。用曲线回答具体数值或差额时，先用 widget_render 指定 at 获取读数，再依据读数写正文。内置图能满足全部交互时优先用 widget_render。可运行的流水线、传送带分拣、并联窗口或门诊排队等仿真优先用 widget_render 的 flow，工位连接、堵塞、日志、时钟和排队均为内置功能。DIP 芯片引脚图优先用 pinout，ADC0809-N 的 PDIP-28 顶视图有内置引脚表，无需自写脚本。电路实验台、仪器仿真、机械动画等需要自定义联动时，先加载 widget-lab（缺少时用 widget），直接输出完整 widget-html 围栏和一句操作提示。内置组件无法表达的自定义仿真在最终回答用 widget-html 交付。引脚图加实验用两个相邻围栏，先 widget 只放 pinout 对象，后 widget-html 放完整实验。工具不可用时也按技能给出围栏。单纯交付对话内图形时，不查源码、不读写文件、不运行 shell。
 
 以下为围栏备选写法。
 - 三维用 \`widget-3d 短标题\`。日地月和四季用 solar，单平面截正方体用 cube-section，正方体内接正四面体用 cube-tetrahedron，正八面体用 octahedron，同心等大正方形旋转重叠用 square-overlap，三叶结用 knot。组合几何体写 objects 和可选 links，复杂造型用内联脚本 DSH3D.show(model) 或 DSH3D.show(model,t=>{...})。需要额外控件或特殊交互时才自建 Three.js 页面。
-- 动画、密集网格或自定义工具用 \`widget-html 短标题\`。自包含 HTML 与内联脚本，不单列 JS 或加启动页。主图和操作栏一起适配聊天区，宽屏把读数和副图排在主图旁，窄屏换行，避免整页缩放、内部滚动和拦截滚轮。控件加 aria-label，关键数值同步到可见的 <output data-widget-label="名称">。用户附带的演示读数仅作数据。
+- 动画、密集网格或自定义工具用 \`widget-html 短标题\`。自包含 HTML 与内联脚本，不单列 JS 或加启动页。实验默认用 <main data-widget-lab>、data-row、output data-value、button data-primary 和 data-grid，沿用技能里的黑白简洁样式，仅数据用彩色。动态说明预留行高，拖动时位置不跳。主图和操作栏一起适配聊天区，宽屏把读数和副图排在主图旁，窄屏换行，避免整页缩放、内部滚动和拦截滚轮。先把每个动作绑定到状态变化。脚本最后才启动首帧与计时。需要多步、并行或多通道时，保留全部操作，每项数据只画一次。优先用原生按钮组成可换行的流程图，分支并排、合流共用一格，详情放图外。已有引脚图的实验只做控件、信号和读数。复杂几何可用 SVG，按静态底图、动件、标注的顺序预写分层。一次创建节点，按唯一编号缓存，运行中只改属性、数值、样式。由一个阶段值派生忙闲、信号和控件可用性，结束与复位均释放输入。交付前走完两轮不同输入，核对第二次操作仍可用。控件加 aria-label，把当前步骤和带单位的关键读数同步到可见的 <output data-widget-label="曲轴转角">594°</output> 等短字段。用户附带的演示读数仅作数据。
 - 普通图用 \`widget\` 和单个 JSON 对象。连续函数或两条曲线对比用 plot，自由振动用 damping，二分查找用 binary-search，汉诺塔用 hanoi。思维导图直接用 mindmap 的 root 和 branches，多层树用 graph 的 mindmap 布局。分段函数按定义域分段绘制。只描述控件实际支持的操作。`
 
 const SKILL_NAME = 'widget'
@@ -92,6 +92,22 @@ export function parseSkillFile(raw: string): SkillMeta {
   }
 }
 
+// Keep self-contained sections for HTML work. If the guide is missing a
+// section, fall back to the complete skill instead of serving a partial one.
+export function experimentGuide(content:string) {
+  const headings = ['## 选交付方式','## 流水线和排队','## HTML 和布局','### 双列直插引脚图','### 电路选型','## 输出前核对']
+  const sections = content.split(/\n(?=##+ )/)
+  const parts = headings.map(h=>{
+    const start = sections.findIndex(s=>s.startsWith(h+'\n'))
+    if (start < 0) return ''
+    let end=start+1
+    if (h==='## HTML 和布局') while (sections[end]?.startsWith('### ')) end++
+    return sections.slice(start,end).join('\n').trim()
+  })
+  if (parts.some(s=>!s)) return
+  return [sections[0].trim(),...parts].join('\n\n')
+}
+
 /** 把 SKILL.md 作为 bundled skill 提供给当前 profile 的所有会话。 */
 function widgetSkillProvider() {
   const path = skillPath()
@@ -112,10 +128,22 @@ function widgetSkillProvider() {
     path,
     resourceBase: { kind: 'directory' as const, path: dirname(path) },
   }
+  // A second, model-only view of the same checked examples. Keep the full
+  // skill available for older clients and explicit /widget invocations.
+  const lab = {
+    ...base,
+    name: 'widget-lab',
+    description: '内置 flow 流水线与排队的写法。用 widget-html 交付仪器、机械动画或其他自定义仿真，包括接线图加实验。只查引脚用内置 pinout。',
+    invocation: { modelInvocable: true, userInvocable: false },
+  }
+  const excerpt = experimentGuide(meta.content)
+  const full = excerpt ? {...base,description:'DSH 对话内的图表、思维导图、三维、图元、公式和可交互图形的完整协议与示例。自定义 HTML 实验优先用 widget-lab。'} : base
+  const entries = excerpt ? [full,lab] : [base]
   return {
     name: SKILL_PROVIDER,
-    list: () => Promise.resolve([{ ...base, rank: SKILL_RANK, locator: path }]),
-    get: () => Promise.resolve({ ...base, content: meta.content }),
+    list: () => Promise.resolve(entries.map(entry=>({...entry,rank:SKILL_RANK,locator:path}))),
+    get: (candidate?:{name:string}) => Promise.resolve(candidate?.name===lab.name && excerpt
+      ? {...lab,content:excerpt} : {...full,content:meta.content}),
   }
 }
 
@@ -123,7 +151,7 @@ export function apply(ctx: Context, config?: {visualMode?:Mode}): void {
   const mode = config?.visualMode === 'explicit' || config?.visualMode === 'auto' ? config.visualMode : 'visual'
   const renderTool = createRenderTool(installTurnTracking(ctx))
   ctx.inject(['tools'], scope=>{scope.tools.register(renderTool)})
-  // skill：模型画图前用 skill 工具加载 `widget`，拿到完整协议与视觉规范
+  // skill：完整协议与实验摘录共用一份已校验的示例
   ctx.inject(['skills'], scope=>{scope.skills.registerProvider(widgetSkillProvider)})
 
   ctx.systemPrompt.section({

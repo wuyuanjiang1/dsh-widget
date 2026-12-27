@@ -1,7 +1,10 @@
-import React, { useLayoutEffect, useRef, type CSSProperties } from 'react'
+import { FigureExport } from './figure-export.tsx'
+import { CardHeader, Icon } from './card-ui.tsx'
+import React, { useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react'
 import type { GraphSpec, Topic } from '../shared/graph.ts'
 import { mindMapCss } from './mind-map-css.ts'
 import { useSelection } from './use-selection.ts'
+import { focusPath } from './mind-focus.ts'
 
 const colors = ['#2563eb', '#089477', '#8b5acc', '#db7125', '#cf4877', '#1285ac']
 const label = (topic: Topic) => topic.label?.trim() || topic.id
@@ -26,7 +29,7 @@ function connect(stage: HTMLElement) {
   const stacked = stage.ownerDocument.defaultView!.getComputedStyle(stage).getPropertyValue('--stacked').trim() === '1'
   const boxes = new Map<string, DOMRect>()
   for (const el of stage.querySelectorAll<HTMLElement>('[data-topic]')) {
-    boxes.set(el.dataset.topic!, el.getBoundingClientRect())
+    boxes.set(el.dataset.topic!, (el.closest('.wtm-row') ?? el).getBoundingClientRect())
   }
   for (const line of stage.querySelectorAll<SVGPathElement>('path[data-from]')) {
     const a = boxes.get(line.dataset.from!)!
@@ -59,6 +62,9 @@ export function MindMap({ root, spec }: { root: Topic; spec: GraphSpec }) {
   ))
   const [guide, setGuide] = useSelection<{ step: number; closed: string[] } | null>('guide', null)
   const current = guide && branches[guide.step]
+  const [focus, setFocus] = useSelection<string | null>('focus', null)
+  const chain = focusPath(root, focus, guide ? guide.closed : closed, guide?.step)
+  const selected = chain.at(-1)
   const present = (step: number) => setGuide({ step, closed: [] })
   const guideButton = useRef<HTMLButtonElement>(null)
   const step = guide?.step ?? 0
@@ -75,8 +81,20 @@ export function MindMap({ root, spec }: { root: Topic; spec: GraphSpec }) {
     return () => observer.disconnect()
   }, [root, closed, guide])
 
+  // Never leave an invisible focus behind after collapsing an ancestor or switching guide branch.
+  useEffect(() => {
+    if (focus !== null && !selected) setFocus(null)
+  }, [focus, selected])
+
   function navigate(e: React.KeyboardEvent) {
-    if (!guide || e.altKey || e.ctrlKey || e.metaKey) return
+    if (e.altKey || e.ctrlKey || e.metaKey) return
+    if (e.key === 'Escape' && selected) {
+      setFocus(null)
+      e.preventDefault()
+      e.stopPropagation()
+      return
+    }
+    if (!guide) return
     if (e.key === 'Escape') setGuide(null)
     else if (e.key === 'ArrowLeft' && step > 0) present(step - 1)
     else if (e.key === 'ArrowRight' && step < branches.length - 1) present(step + 1)
@@ -91,6 +109,10 @@ export function MindMap({ root, spec }: { root: Topic; spec: GraphSpec }) {
     const side = index < split ? 'left' : 'right'
     const color = colors[index % colors.length]!
     const focused = current === branches[index]
+    const selectNode = () => {
+      if (guide && !focused) present(index)
+      setFocus(focus === n.id ? null : n.id)
+    }
     const open = guide ? focused && !guide.closed.includes(n.id) : !closed.includes(n.id)
     const toggle = () => {
       if (guide && !focused) { present(index); return }
@@ -106,11 +128,21 @@ export function MindMap({ root, spec }: { root: Topic; spec: GraphSpec }) {
     const expandable = n.children.length > 0
     return <div key={n.id} className={depth === 1 ? 'wtm-branch' : 'wtm-detail'}
       style={{'--branch':color} as CSSProperties} data-focus={current ? focused : undefined}>
-      {expandable || (guide && depth === 1 && !focused) ? <button type="button" className="wtm-node" data-topic={n.id} aria-expanded={expandable ? open : undefined}
-        onClick={toggle}>{text(n)}
-          {expandable && <span className="wtm-count" aria-hidden="true">{open ? '−' : '+' + n.children.length}</span>}
+      {expandable ? <div className="wtm-row">
+        <button type="button" className="wtm-node" data-topic={n.id} aria-expanded={open}
+          data-selected={selected?.id === n.id || undefined} onClick={toggle}>{text(n)}
+          <span className="wtm-count" aria-hidden="true">{open ? '−' : '+' + n.children.length}</span>
         </button>
-        : <div className="wtm-node" data-topic={n.id}>{text(n)}</div>}
+        <button type="button" className="wtm-pick" aria-pressed={selected?.id === n.id}
+          aria-label={(selected?.id === n.id ? '取消选择 ' : '选中 ') + label(n)}
+          title={selected?.id === n.id ? '取消选择' : '选中该节点供追问'} onClick={selectNode}>
+          <Icon name="target"/>
+        </button>
+      </div>
+        : <button type="button" className="wtm-node" data-topic={n.id} aria-pressed={selected?.id === n.id}
+          data-selected={selected?.id === n.id || undefined}
+          title={selected?.id === n.id ? '再次点击取消选择' : '点击选中该节点供追问'}
+          onClick={selectNode}>{text(n)}</button>}
       {expandable && open && <div className="wtm-children" style={depth >= 5 ? {paddingInline:0} : undefined}>
         {n.children.map(child => branch(child, n, index, depth + 1))}
       </div>}
@@ -120,26 +152,24 @@ export function MindMap({ root, spec }: { root: Topic; spec: GraphSpec }) {
   const title = spec.title && spec.title !== label(root) ? spec.title : '思维导图'
   return <section className="wt-root wtm" aria-label={title} onKeyDown={navigate}>
     <style>{mindMapCss}</style>
-    <div className="wtm-head">
-      <div className="wtm-title">
-        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6">
-          <path d="M6 10H8Q10 10 10 8V6Q10 4 12 4H14M8 10Q10 10 10 12V14Q10 16 12 16H14"/>
-          <circle cx="4" cy="10" r="2"/><circle cx="16" cy="4" r="2"/><circle cx="16" cy="16" r="2"/>
-        </svg>{title}
-      </div>
-      <div className="wtm-tools">
-        {guide && <>
-          <button type="button" aria-label="上一分支" disabled={!step} onClick={() => present(step-1)}>‹</button>
-          <span aria-live="polite">{step + 1} / {branches.length} · {label(current!)}</span>
-          <button type="button" aria-label="下一分支" disabled={step === branches.length-1} onClick={() => present(step+1)}>›</button>
-        </>}
-        {!guide && overview.length > 0 && <button type="button" onClick={() => setClosed(closed.length ? [] : [...overview])}>
-          {closed.length ? '全部展开' : '收起分支'}</button>}
-        {branches.length > 1 && <button ref={guideButton} type="button"
-          title={guide ? '左右方向键切换，Esc 结束' : '按顺序聚焦每个一级分支'}
-          onClick={() => guide ? setGuide(null) : present(0)}>{guide ? '结束讲解' : '逐支讲解'}</button>}
-      </div>
-    </div>
+    <CardHeader icon="map" title={title}>
+      {guide && <>
+        <button className="wt-quiet" type="button" aria-label="上一分支" disabled={!step} onClick={() => present(step-1)}><Icon name="prev"/></button>
+        <span aria-live="polite">{step + 1} / {branches.length} · {label(current!)}</span>
+        <button className="wt-quiet" type="button" aria-label="下一分支" disabled={step === branches.length-1} onClick={() => present(step+1)}><Icon name="next"/></button>
+      </>}
+      {!guide && overview.length > 0 && <button className="wt-quiet" type="button" onClick={() => setClosed(closed.length ? [] : [...overview])}>
+        {closed.length ? '全部展开' : '收起分支'}</button>}
+      {branches.length > 1 && <button className="wt-btn" ref={guideButton} type="button"
+        title={guide ? '左右方向键切换，Esc 结束' : '按顺序聚焦每个一级分支'}
+        onClick={() => guide ? setGuide(null) : present(0)}>{guide ? '结束讲解' : '逐支讲解'}</button>}
+      <FigureExport/>
+    </CardHeader>
+    {selected && <div className="wtm-focus" role="status">
+      <span className="wtm-focus-path" title={chain.map(n => label(n)).join(' › ')}>{chain.map((n, i) =>
+        <React.Fragment key={n.id}>{i > 0 && <span className="wtm-sep" aria-hidden="true"> › </span>}{label(n)}</React.Fragment>)}</span>
+      <button className="wt-quiet" type="button" aria-label="取消节点选择" onClick={() => setFocus(null)}>取消选择</button>
+    </div>}
     <div className="wtm-stage" ref={stage} data-single={branches.length < 2}>
       <svg className="wtm-lines" aria-hidden="true" fill="none">{lines}</svg>
       <div className="wtm-root" data-topic={root.id}>{text(root)}</div>

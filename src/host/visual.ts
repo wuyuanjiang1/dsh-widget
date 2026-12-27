@@ -1,3 +1,6 @@
+import { compileFlow, validateFlow } from '../shared/flow.ts'
+import { flowCounters, previewFlow, stationStatus, TICKS_PER_SECOND } from '../shared/flow-engine.ts'
+import { isAdc, adcBits } from '../shared/pinout.ts'
 import { hanoiMoves } from '../shared/hanoi.ts'
 import { marker, sharedRevision } from '../shared/revision.ts'
 import { prepareCard, TOOL, type Card } from '../shared/render.ts'
@@ -57,8 +60,17 @@ function initialReading(card:Card) {
 }
 
 export function canEndWithCard(request:string, text:string, card:Card) {
-  // A preamble or a code block is insufficient. When uncertain, just let the
-  // host run the usual next step after tool delivery. Never send a repair here.
+  // An accepted pinout does not cover a simulation. Only defer the optional
+  // fast finish here. Never start a repair or send a message on this basis.
+  if (card.kind==='pinout' && !card.update) {
+    request = request.replace(/(?:[，,、]\s*)?(?:不要|不用|无需|不需要|不做|不含|不带)(?:电压|转换|电路|交互)?(?:仿真|模拟实验|实验|波形)/g,'')
+    if (/(?:仿真|模拟实验|(?:电压|采集|转换|联动)实验|转换过程|时序波形|widget-html|\bsimulat(?:e|ion)\b)/i.test(request)) return false
+    request = request.replace(/(?:可点(?:击)?的?)?(?:引脚|管脚|接线)图/g,'图')
+  }
+  // Leave the tool result available when the answer depends on a simulation.
+  if (card.kind==='flow' && /(?:哪.*先满|何时|第几秒|多少|几[件人秒]|件数|人数|数值|计数|吞吐量|[0-9一二三四五六七八九十]+\s*秒(?:时|后|内)|\bhow (?:many|long)|\bwhen\b)/i.test(request)) return false
+  // A preamble or a code block is insufficient. When uncertain, let the
+  // host run the usual next step after tool delivery.
   const body = text.replace(/\x60{3}[\s\S]*?(?:\x60{3}|$)/g,'').replace(/[*_#>]/g,'').trim()
   const graphicOnly = /(?:(?:只|仅)(?:要|给|需|输出|展示|返回|显示)我?(?:一张|一个|这张)?(?:交互式?|可交互的?)?(?:图形?|曲线|图表|思维导图|演示)|\b(?:chart|plot|diagram|visual) only)[。！!.\s]*$/i
   if (graphicOnly.test(request) && !/(?:为什么|为何|如何|多少|分析|原因|结论|提示|数值|步骤|解释|并说|另|还要|\b(?:why|how|explain|and)\b)/i.test(request)) return true
@@ -79,7 +91,7 @@ export function canEndWithCard(request:string, text:string, card:Card) {
   return true
 }
 
-const guidance = `任务适合交互图时，优先调用 widget_render，无需加载技能。只提示图上实际有的操作。按题意选择一次交付：
+const guidance = `下列内置类型能实现所需交互时，优先调用 widget_render，无需加载技能。串并联切换、灯泡亮度、仪器读数或机械部件联动等自定义实验按 widget-lab 技能用正文围栏交付，闭合围栏即完成。只提示图上实际有的操作。按题意选择一次交付：
 • 具体函数值或方案差额：先用 plot 指定 at 并设 finish=false，不要心算或提前报数。工具已交付图，读取返回值后只写正文，给出数值、单位和原因。不要为了结束再次调用工具。
 • 一般解释题：先用正文回答原问题，再调用一次工具，设 finish=true。用户只要图时省略正文。
 同轮改图沿用 id。成功后不重复正文、工具或围栏。校验失败最多修正一次，仍失败改用围栏。用户指定围栏或需其他自定义图形时直接按 widget 技能输出围栏。
@@ -90,9 +102,11 @@ spec 直接传对象，数字不要带单位。
 • 比较两种变化趋势用同图双曲线 {"type":"plot","expr":"500*1.08^x","compare":"500*(1+0.08*x)","label":"复利","compareLabel":"单利","xMin":0,"xMax":12,"at":10}。at 设为题目所问的横坐标，显示两值和差。省略 yMin、yMax 自动适配两条曲线。
 • 自由振动 {"type":"damping","ratio":0.25}。从静止释放，调阻尼比 0–3，对比欠阻尼、临界和过阻尼。
 • 二分查找 {"type":"binary-search","values":[2,4,8,12,17,23,29,33],"target":23}。传题目中的升序整数数组，最多 32 项，下标从 0 起，闭区间取偏左中点。点「上一步」「下一步」回看，直接点数组里的数字换目标。
+• 可运行的流水线、分拣、工位堵塞或排队仿真用 flow，直接交一张原生卡。流水线 {"type":"flow","mode":"line","interval":1,"stations":[{"id":5,"name":"检查","seconds":2,"next":[7,9]},{"id":9,"next":[2]},{"id":7,"next":[2]},{"id":2,"name":"装箱"}]}。编号按用户要求，工位可乱序。next 写所有直接后继的 id，分流择一，合流按到达顺序。“三处并联”需要三个不同工位各自分流，不能合并成一次分三路。每条带可设统一耗时 travel（0.1 至 10 秒）和容量 capacity（1 至 6 件）。只把实际加工站放入 stations。入口和出口用 entry、exit 命名，自动接到无前驱和无后继的工位。入口直供两台并联设备再汇入末站时，只写这三站，前两站的 next 都指向末站。多写入口工位会引入额外耗时。共用队列 {"type":"flow","mode":"queue","interval":1.5,"stations":[{"id":1,"name":"窗口","seconds":4},{"id":3,"name":"窗口","seconds":6}]}。queue 不写 next。1 至 24 站，id 用短字母或数字，interval 是到达间隔，seconds 是处理时长，单位秒、至多一位小数。默认自动播放，可设 autoplay:false。问前 30 秒的件数、人数或哪条带先满，先设 finish=false，用回执作答。自带暂停、单步前进 0.1 秒、调速、调到达间隔、选站、模拟堵塞和清障、忙闲筛选、占用率、守恒、事件日志和复位。成功后不再写同图围栏。静态流程图用 graph。需自定义调度规则时才写 widget-html。
+• 双列直插引脚图、分组高亮和逐脚说明用 pinout。ADC0809 或 ADC0809-N 传 {"type":"pinout","chip":"ADC0809-N","package":"PDIP-28"}。内置 TI 顶视图，禁止另填 pins。只要可点引脚图时，调用一次，设 finish=true。还需接线说明时，按回执补文字。若还要仿真实验，则整题跳过本工具，在最终回答连续给 widget 引脚图和 widget-html 实验两个围栏。其他 DIP、PDIP（4–64 偶数脚）还需 pins 数组，每脚 n、name、group、detail，脚号 1 到总数各一次。仅按给定数据或已核实的手册填写，资料不足先问。
 • 汉诺塔 {"type":"hanoi","disks":3}。1–8 个盘从 A 借 B 移到 C。先设 finish=false，按返回的步数和顺序讲解。小盘在上，盘 1 最小。可逐步回放或自动播放。
 • 概念关系、学习路径或利弊对照 {"type":"mindmap","root":"摄影","branches":[{"label":"曝光","items":["光圈","快门"]},{"label":"构图","items":["三分法","留白"]}]}。建议 3–6 支，每支 2–4 项，含根和分支最多 64 个节点。
-• 三维仅传 preset。日地月和四季 {"preset":"solar"}，点击二分二至比较南北纬 40° 昼长。仅用单平面切正方体时选 {"preset":"cube-section"}，点形状按钮切换示例。滑块只平移当前切面，默认方向 x+y+z=d 只能切出三角形和六边形（如 d=0.5、1.5），四边形和五边形需换方向。三叶结 {"preset":"knot"}。
+• 三维仅传 preset。日地月和四季 {"preset":"solar"}，点击二分二至比较南北纬 40° 昼长。仅用单平面切正方体时选 {"preset":"cube-section"}，点形状按钮切换示例。正方体取 [0,1]³，滑块平移当前切面。默认方向 x+y+z=d 只能切出三角形和六边形，d=0.5 为三角形，d=1.5 过中心得到正六边形，四边形和五边形需换方向。三叶结 {"preset":"knot"}。
 • 正八面体或两个正四棱锥共底拼合 {"preset":"octahedron"}，拖动拆解或播放，公共底面不算外表面。正方体交错四顶点构成内接正四面体用 {"preset":"cube-tetrahedron"}，只支持旋转、缩放、切换外框和复位，没有拆解动画。勿用截面代替。
 • 两个同心等大正方形绕中心旋转重叠用 {"preset":"square-overlap"}，滑块 0°–90°、点「正上方」或「斜着看」，播放在 0° 和 90° 间往返，点 45° 定格。45° 交集为正八边形，占单张面积 2(√2−1) ≈ 82.84%。
 其他三维用 widget-3d 围栏，优先场景数据或 DSH3D.show(model)。自建页面先写控件再绑定事件，视角和参数变化时同步重绘、更新读数，按最大位移取景。320px 下所有图形、底座及描边均留在列内。`
@@ -106,10 +120,48 @@ function hanoiReading(card:Card) {
   return '最少 '+moves.length+' 步。盘 1 最小，小盘始终在大盘上方。'+trace
 }
 
+function flowReading(card:Card) {
+  if (card.kind!=='flow') return ''
+  const checked=validateFlow(JSON.parse(card.code))
+  if (!checked.ok) return ''
+  const net=compileFlow(checked.spec)
+  const {mode,stations,autoplay,interval,capacity}=net.spec
+  const {state,firstFull}=previewFlow(net)
+  const totals=Object.entries(flowCounters(net,state)).map(([label,value])=>label+' '+value).join('，')
+  const first=Math.min(...firstFull.filter(Boolean))
+  const names=net.links.flatMap(({from,to},i)=>firstFull[i]===first?[stations[from].id+'→'+stations[to].id]:[])
+  const belts=!net.links.length?'':names.length
+    ?'最早达到容量（'+capacity+' 件）的传送带为 '+names.join('、')+'，时间 '+first/TICKS_PER_SECOND+' 秒。'
+    :'这段时间内没有传送带达到容量。'
+  const forks=stations.filter(n=>n.next.length>1).map(n=>n.id)
+  const inputs=net.sources.map(i=>stations[i].id)
+  const processing=state.work.filter(w=>stationStatus(w)==='busy').length
+  const held=state.work.filter(w=>stationStatus(w)==='held').length
+  const detail=mode==='line'?'工位内包括加工中 '+processing+' 件、待转出 '+held+' 件。在途含带上等待交接的工件。':''
+  const routing=mode==='queue'
+    ?'共用先进先出的队列，点击窗口停办或恢复服务。'
+    :'入口直接供给 '+inputs.join('、')+'。工位分流 '+forks.length+' 处'+(forks.length?'（'+forks.join('、')+'）':'')+
+      '。点工位再点「模拟堵塞」或「清障」。共用入口队列，工件仅在相邻工位间沿传送带移动。'
+  return '共 '+stations.length+' 站，「到达间隔」初值 '+interval+' 秒。'+(autoplay?'默认可见时运行。':'点「运行」开始。')+
+    routing+'「单步」前进 0.1 秒并暂停，「复位」清零并暂停。下拉框调播放倍率，滑块调到达间隔。'+
+    '初始配置从空状态连续运行、全程不停机的预演，首次到达在 0.1 秒。第 '+state.tick/TICKS_PER_SECOND+' 秒时，'+totals+'。'+detail+belts+
+    '截至此刻上次到达在 '+state.lastArrival/TICKS_PER_SECOND+' 秒，下次到达在 '+(state.lastArrival+state.interval)/TICKS_PER_SECOND+' 秒。'+
+    '只报用户问到的预演结果，省略额外推测和到达时间序列。现场调参、停机后的读数以卡片为准。勿重复输出围栏。'
+}
+
+function pinReading(card:Card) {
+  if (card.kind!=='pinout') return ''
+  const spec=JSON.parse(card.code)
+  return (isAdc(spec.chip)
+    ? 'TI ADC0809-N 的 PDIP-28 顶视图，D0 至 D7 依次为 '+adcBits.join('、')+' 脚，OE 为 9 脚。IN0 至 IN7 依次为 26、27、28、1、2、3、4、5 脚。'
+    : '已校验 '+spec.pins.length+' 个脚号完整且无重复，电气定义需另核对。')+
+    '可点分组高亮或点单脚读说明。用卡片名称指引操作，实际展示顺序由客户端决定。'
+}
+
 export function createRenderTool(turnOf:(exec:RenderContext)=>{request:string;text:string}|undefined) {
   return {
     name: TOOL,
-    description:'在当前对话中直接交付交互图。支持函数对比、阻尼振动、二分查找、汉诺塔、思维导图、四季与日地月、正方体截面、正八面体、内接四面体、正方形旋转重叠、三叶结。输入声明式 JSON。',
+    description:'在当前对话中直接交付交互图。支持函数对比、阻尼振动、二分查找、汉诺塔、流水线与排队仿真、DIP 芯片引脚图、思维导图、四季与日地月、正方体截面、正八面体、内接四面体、正方形旋转重叠、三叶结。输入声明式 JSON。',
     guidance: {order:'STRUCTURED_OUTPUT',text:guidance},
     parameters:{
       type:'object', additionalProperties:false, required:['id','title','spec'],
@@ -117,7 +169,7 @@ export function createRenderTool(turnOf:(exec:RenderContext)=>{request:string;te
         id:{type:'string',description:'本轮图形标识，用简短英文，如 wave'},
         baseVersion:{type:'integer',description:'仅修改本条用户消息所引用的图时填写版本正整数，沿用原 id。'},
         title:{type:'string',description:'简短图名，最多40字符'},
-        spec:{type:'object',additionalProperties:true,description:'type 为 plot、sine、damping、binary-search、hanoi、mindmap 的对象，或只有 preset 字段的三维预设。直接传对象。'},
+        spec:{type:'object',additionalProperties:true,description:'type 为 plot、sine、damping、binary-search、hanoi、pinout、flow、mindmap 的对象，或只有 preset 字段的三维预设。直接传对象。'},
         finish:{type:'boolean',description:'仅当正文已完整回答问题，或用户明确只要图时设 true。默认 false，图已交付，无需再调用一次。'},
       },
     },
@@ -130,9 +182,11 @@ export function createRenderTool(turnOf:(exec:RenderContext)=>{request:string;te
       render: (_args:unknown, card:Card) => {
         const reading=initialReading(card)
         const action=card.update?' 已提交更新。客户端核对版本并预览成功后才替换原图。只解释图上要观察的变化，不要宣称已经替换。':' 已出图。'
-        return [{type:'text',text:'[widget:ok] '+card.id+action+hanoiReading(card)+
+        return [{type:'text',text:'[widget:ok] '+card.id+action+hanoiReading(card)+pinReading(card)+flowReading(card)+
           (reading?reading.description+'。'+reading.crossing+'按读数核对所问位置和数值，若前文有误请纠正。只报题目所问的数值。解释趋势用原公式，勿另举未经核算的年份、增量或增长率。':'')+
-          '无需再调用工具确认。已答完或用户只要图时直接结束，否则只用正文补上答案。'+
+          (card.kind==='pinout' && !card.update
+            ? '引脚图已交付，本轮无需再次调用 widget_render。只要引脚图时结束。需要解释时按回执补充。另需实验时，下一条直接写完整 widget-html 围栏。用 HTML 控件、信号和读数搭配现有引脚图即可，省去重复的芯片图。'
+            : '无需再调用工具确认。已答完或用户只要图时直接结束，否则只用正文补上答案。')+
           (card.update?'\n'+marker(card.id,card.update):'')}]
       },
     },
@@ -156,10 +210,14 @@ export function createRenderTool(turnOf:(exec:RenderContext)=>{request:string;te
 }
 
 function intentText(request:string) {
-  return request.replace(/(?:不要|无需|不需要|不用|不|别)(?:创建|生成|写入|保存|导出|下载|提供|给)?(?:任何)?(?:文件|源码|代码|截图|视频)/g,'')
+  return request.replace(/(?:不|勿|别)(?:要|必|用|需|再|先|提前)?(?:改写|翻译)/g,'').replace(/(?:不要|无需|不需要|不用|不|别)(?:创建|生成|写入|保存|导出|下载|提供|给)?(?:任何)?(?:文件|源码|代码|截图|视频)/g,'')
 }
 
 export function textOnly(request:string) {
+  // Respect a request to quote a sample verbatim, unless the user also
+  // explicitly asks the widget validator to correct it afterwards.
+  if (/(?:照抄|原样(?:输出|保留|复述|照搬)|逐字(?:输出|复述)|不要修改)/.test(request) &&
+      !/(?:诊断|校验|纠错|修正|修复)/.test(request)) return true
   return /(?:不要|无需|不需要|别|不用|禁止).{0,8}(?:画|图|动画|组件|控件|可视化|演示|交互|工具)|只(?:用|要|给|需|想|输出|返回|提供|写|看|需要|想要){0,3}(文字|文本|解释|代码|口述)|纯文|源码|源代码|文件|导出|下载|截图|视频|翻译|改写|\b(?:no|without|don't|do not)\b.{0,12}(chart|diagram|widget|draw|plot|graph)|\b(text|code) only\b/i.test(intentText(request))
 }
 

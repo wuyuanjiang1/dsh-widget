@@ -1,5 +1,7 @@
 import React, { useLayoutEffect, useSyncExternalStore, type ComponentType } from 'react'
 import { TOOL, receipt, readCard, validateGraphInput, type Card } from '../shared/render.ts'
+import { validateFlow } from '../shared/flow.ts'
+import { validatePinout } from '../shared/pinout.ts'
 import { validateWidget } from '../shared/protocol.ts'
 import { parseScene } from '../shared/scene.ts'
 import { parseFirstJson } from '../shared/loose-json.ts'
@@ -108,6 +110,10 @@ function widgetSpec(spec:Record<string,unknown>) {
     const result=validateWidget(spec)
     if (!result.ok) return null
     normalized=result.widget
+  } else if (spec.type==='pinout' || spec.type==='flow') {
+    const result=spec.type==='flow' ? validateFlow(spec) : validatePinout(spec)
+    if (!result.ok) return null
+    normalized=result.spec
   } else if (spec.type==='mindmap' || spec.type==='graph') {
     const result=validateGraphInput(spec)
     if (!result.ok) return null
@@ -191,13 +197,13 @@ function visibleTailCards(entries:Entry[],text:string) {
   return out
 }
 
-export function registerCards(ctx:Host, Widget:ComponentType<{code:string;lang:string;streaming:boolean;children:React.ReactNode;onWidgetAction:()=>void;binding?:CardBinding}>) {
+export function registerCards(ctx:Host, Widget:ComponentType<{code:string;lang:string;streaming:boolean;children:React.ReactNode;onWidgetAction:()=>void;binding?:CardBinding}>, dock?:import('./demo-dock.tsx').DemoDock) {
   const owner=createOwnership()
   const key=(session:string,id:string)=>JSON.stringify([session,id])
   const inject=(id:string)=>({hooks:{interactivePreview:ctx.configForms.developerTools.enabled},appendToDraft:draftFor(ctx,id)})
   function View({card,useInteractivePreview:hook,sessionId,callId,appendToDraft}:Base & {card:Card;callId?:string}) {
     if (card.kind==='scene') return <DemoFence lang="widget-3d" code={card.code} meta={card.title} streaming={false}
-      {...{sessionId,appendToDraft}} useInteractivePreview={hook??disabled}>{null}</DemoFence>
+      {...{sessionId,appendToDraft,dock}} useInteractivePreview={hook??disabled}>{null}</DemoFence>
     const binding=sessionId && callId ? {sessionId,id:card.id,source:toolSource(callId,card),appendToDraft,update:card.update,updatable:true} : undefined
     if (card.update && !binding) return <small>无法确认会话，原图已保留。</small>
     return <Widget binding={binding} code={card.code} lang="widget" streaming={false} onWidgetAction={()=>{}}>{null}</Widget>

@@ -8,6 +8,7 @@ Object.assign(globalThis,{window:w,localStorage:w.localStorage,document:w.docume
 const {act,createElement:h}=await import('react')
 const {createRoot}=await import('react-dom/client')
 const {fireEvent}=await import('@testing-library/react')
+const {PrimView}=await import('../src/client/prim-view.tsx')
 const {ProgramView}=await import('../src/client/program-view.tsx')
 const sandbox=await import('../src/client/sandbox.ts')
 const main=document.querySelector('main')!
@@ -18,10 +19,10 @@ const render=async(src=spec.src)=>act(async()=>root.render(h(ProgramView,{spec:{
 const drag=async(value:number)=>act(async()=>{
   fireEvent.input(main.querySelectorAll('input')[1]!,{target:{value:String(value)}})
 })
-const jobs:{rl:number; finish:(v:RunResult)=>void}[]=[]
+const jobs:{rl:number; finish:(v:RunResult)=>void; signal?:AbortSignal}[]=[]
 const box=sandbox.getSharedSandbox()
-box.run=async(_src,_timeout,_names,values)=>new Promise(resolve=>{
-  jobs.push({rl:Number(values!.RL),finish:resolve})
+box.run=async(_src,_timeout,_names,values,signal)=>new Promise(resolve=>{
+  jobs.push({rl:Number(values!.RL),finish:resolve,signal})
 })
 const reply=async(i:number,err=false)=>act(async()=>{
   const job=jobs[i]!
@@ -33,6 +34,7 @@ try {
   await drag(620)
   await drag(730)
   assert.deepEqual(inputs(),[470])
+  assert.equal(jobs[0].signal?.aborted,false,'a slider change should reuse the worker')
   await reply(0)
   assert.deepEqual(inputs(),[470,730])
   await reply(1)
@@ -52,22 +54,26 @@ try {
   await drag(950)
   await drag(960)
   await act(async()=>root.render(null))
+  assert.equal(jobs[4].signal?.aborted,true,'unmount must cancel an in-flight computation')
   await reply(4)
   assert.deepEqual(inputs(),[470,730,910,920,950],'unmount must cancel queued input')
 
-  let intersect: (visible:boolean)=>void
+  let intersect: (visible:boolean, ratio?:number)=>void
   let disconnected = false
   Object.assign(globalThis,{IntersectionObserver:class {
-    constructor(cb:Function) { intersect = flag=>cb([{isIntersecting:flag}]) }
+    constructor(cb:Function) { intersect = (flag,ratio)=>cb([{isIntersecting:flag,intersectionRatio:ratio}]) }
     observe() {}
     disconnect() { disconnected=true }
   }})
   await render(spec.src+' // visibility')
   assert.equal(jobs.length,5)
+  await act(async()=>intersect(true,0))
+  assert.equal(jobs.length,5,'a zero-pixel intersection should not start the sandbox')
   await act(async()=>intersect(true))
   assert.equal(jobs.length,6)
   await drag(600)
   await act(async()=>intersect(false))
+  assert.equal(jobs[5].signal?.aborted,true,'offscreen should also stop work already running')
   await reply(5)
   assert.equal(jobs.length,6,'offscreen must not drain queued work')
   await act(async()=>intersect(true))
@@ -92,6 +98,37 @@ try {
   assert.equal(jobs.length,8,'returning to a settled card must not resubmit')
   await act(async()=>root.render(null))
   assert.equal(disconnected,true)
+
+  // Programs and primitive drawings must expose identical control semantics.
+  const state={controls:[
+    {kind:'slider',id:'speed',label:'速度',min:0,max:1,value:.5,step:.1},
+    {kind:'switch',id:'enabled',label:'启用',value:1},
+    {kind:'select',id:'shape',label:'形状',options:['圆','方'],value:'方'},
+    {kind:'buttons',id:'mode',label:'模式',value:1,options:[{label:'甲',value:1},{label:'乙',value:'2'}]},
+  ]}
+  for (const component of [
+    h(ProgramView,{spec:{...spec,params:[],state}}),
+    h(PrimView,{prims:[],state}),
+  ]) {
+    await act(async()=>root.render(component))
+    const slider=main.querySelector<HTMLInputElement>('input[aria-label="速度"]')!
+    const box=main.querySelector<HTMLInputElement>('input[aria-label="启用"]')!
+    const select=main.querySelector('select')!
+    const choices=main.querySelectorAll('button')
+    assert.equal(slider.value,'0.5')
+    assert.equal(box.checked,true)
+    assert.equal(select.value,'方')
+    assert.equal(choices[0].getAttribute('aria-pressed'),'true')
+    fireEvent.input(slider,{target:{value:'0.7'}})
+    fireEvent.click(box)
+    fireEvent.change(select,{target:{value:'圆'}})
+    fireEvent.click(choices[1])
+    assert.equal(main.querySelector('.wt-slider .vv')!.textContent,'0.7')
+    assert.equal(box.checked,false)
+    assert.equal(select.value,'圆')
+    assert.equal(choices[1].getAttribute('aria-pressed'),'true')
+    assert.equal(choices[0].getAttribute('aria-pressed'),'false')
+  }
 } finally {
   await act(async()=>root.unmount())
   sandbox.disposeSharedSandbox()

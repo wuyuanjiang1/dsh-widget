@@ -8,13 +8,15 @@
  */
 import { createElement as h, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Prim } from '../shared/prims.ts'
-import { plotNumber } from '../shared/protocol.ts'
+import { ControlRow } from './controls.tsx'
+import { CardHeader } from './card-ui.tsx'
 import { resolveColor } from '../shared/prims.ts'
 import type { StateSpec } from '../shared/state.ts'
 import { validateState, evalState } from '../shared/state.ts'
 import { BUILD_TAG } from './build-tag.ts'
 import type { GraphSpec } from '../shared/graph.ts'
-import { compileGraph, mindTree } from '../shared/graph.ts'
+import { compileGraph } from '../shared/graph.ts'
+import { mindRoot } from './mind-focus.ts'
 import { MindMap } from './mind-map.tsx'
 import { useSelection } from './use-selection.ts'
 
@@ -203,40 +205,20 @@ export function PrimView({ prims, state, graph, controls = true, bare = false, c
     if (bind === null || bind === undefined || bind.includes('|')) return
     if (graph !== undefined && graph.nodes.some((n) => n.id === bind && n.gate === undefined)) setGateIn((s) => ({ ...s, [bind]: s[bind] === 1 ? 0 : 1 }))
   }
+  const drawing=h('svg', { ref: svgRef, className: 'wt-prims', preserveAspectRatio: 'xMidYMid meet', style: natural ? { width: `${Math.ceil(bb.w)}px`, height: `${Math.ceil(bb.h)}px`, maxWidth: 'none' } : (declared !== null ? { aspectRatio: `${bb.w} / ${bb.h}`, height: 'auto' } : { height: lockedH ?? undefined }), viewBox: `${bb.x} ${bb.y} ${bb.w} ${bb.h}`, role: 'img', onClick: graph !== undefined && graph.nodes.some((n) => n.gate !== undefined) ? onSvgClick : undefined },
+    prims.map((p, i) => h('g', { key: i, 'data-bind': 'bind' in p ? p.bind : undefined }, renderPrim(p, values, i))))
   return h('div', { className: bare ? 'wt-bare' : 'wt-root' },
-    h('svg', { ref: svgRef, className: 'wt-prims', preserveAspectRatio: 'xMidYMid meet', style: natural ? { width: `${Math.ceil(bb.w)}px`, height: `${Math.ceil(bb.h)}px`, maxWidth: 'none' } : (declared !== null ? { aspectRatio: `${bb.w} / ${bb.h}`, height: 'auto' } : { height: lockedH ?? undefined }), viewBox: `${bb.x} ${bb.y} ${bb.w} ${bb.h}`, role: 'img', onClick: graph !== undefined && graph.nodes.some((n) => n.gate !== undefined) ? onSvgClick : undefined },
-      prims.map((p, i) => h('g', { key: i, 'data-bind': 'bind' in p ? p.bind : undefined }, renderPrim(p, values, i)))),
-    controls && st?.ok && st.spec.controls.length ? h('div', { className: 'wt-controls' }, st.spec.controls.map((c) => h(Control, { key: c.id, c, value: ctrl[c.id], onChange: (v) => setCtrl((s) => ({ ...s, [c.id]: v })) }))) : null,
+    graph?.title ? h(CardHeader,{icon:'map',title:graph.title}) : null,
+    natural ? h('div',{className:'wt-pan',tabIndex:0,role:'region','aria-label':'横向滚动查看完整图形'},drawing) : drawing,
+    controls && st?.ok && st.spec.controls.length ? h('div', { className: 'wt-controls' }, st.spec.controls.map((c) => h(ControlRow, { key: c.id, c, value: ctrl[c.id], onChange: (v) => setCtrl((s) => ({ ...s, [c.id]: v })) }))) : null,
     badText !== null ? h('div', { className: 'wt-warn wt-nan-warn' }, `数值异常：${badText}`) : null,
     bare ? null : h('div', { className: 'wt-tag' }, `widget ${BUILD_TAG}`),
   )
 }
 
-function Control({ c, value, onChange }: { c: import('../shared/state.ts').Control; value: number | string | undefined; onChange: (v: number | string) => void }) {
-  switch (c.kind) {
-    case 'buttons': return h('div', null,
-      c.label ? h('div', { className: 'wt-ctl-label' }, c.label) : null,
-      h('div', { className: 'wt-btns', style: { gridTemplateColumns: `repeat(${c.columns ?? 4}, 1fr)` } },
-        c.options.map((o) => h('button', {
-          key: String(o.value), type: 'button', 'aria-pressed': String(o.value === value),
-          onClick: () => onChange(o.value),
-        }, o.label))))
-    case 'switch': return h('label', { className: 'wt-slider' }, h('span', null, c.label ?? c.id), h('input', { type: 'checkbox', checked: value === 1, onChange: (e) => onChange(e.currentTarget.checked ? 1 : 0) }), h('span', { className: 'vv' }, value === 1 ? '1' : '0'))
-    case 'slider': return h('label', { className: 'wt-slider' }, h('span', null, c.label ?? c.id),
-      h('input', { type: 'range', min: c.min, max: c.max, step: c.step, value: value as number, onChange: (e) => onChange(e.currentTarget.valueAsNumber) }),
-      h('span', { className: 'vv' }, plotNumber(Number(value))))
-    case 'select': return h('label', { className: 'wt-slider' }, h('span', null, c.label ?? c.id), h('select', { value: value as string, onChange: (e: React.ChangeEvent<HTMLSelectElement>) => onChange(e.currentTarget.value) }, c.options.map((o) => h('option', { key: o, value: o }, o))), h('span', { className: 'vv' }))
-  }
-}
-
 export function GraphView({ spec, onAction }: { spec: GraphSpec; onAction: (a: string, p: Record<string, unknown>) => void }) {
-  const legacy = (spec.layout.kind === 'tree' || spec.layout.kind === 'radial')
-    && /思维导图|脑图|mind[ -]?map/i.test(spec.title ?? '')
-    && !spec.state && !spec.nodes.some(n => n.gate) && !spec.edges.some(e => e.label)
-  if (legacy || spec.layout.kind === 'mindmap') {
-    const root = mindTree(spec.nodes, spec.edges)
-    if (root) return h(MindMap, { root, spec })
-  }
+  const root=mindRoot(spec)
+  if (root) return h(MindMap, { root, spec })
   return h(StaticGraph, { spec })
 }
 

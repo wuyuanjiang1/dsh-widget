@@ -15,7 +15,7 @@ const root=createRoot(host)
 const curve=()=>host.querySelector('path.curve')?.getAttribute('d')
 const reference=()=>host.querySelector('path.reference')?.getAttribute('d')
 const readout=()=>host.querySelector('.wt-readout')!.textContent!
-const svg=()=>host.querySelector('svg')!
+const svg=()=>host.querySelector('svg[role="slider"]')!
 const click=async(name:string)=>{
   const button=[...host.querySelectorAll('button')].find(b=>b.textContent===name)
   assert.ok(button && !button.disabled,name)

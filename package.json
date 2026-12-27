@@ -1,7 +1,7 @@
 {
   "name": "@wuyuan/dsh-widget",
-  "version": "0.9.2",
-  "description": "在 DeepSeek Harness 里说一句「画个 XX」，它就在对话里画出来。能点、能拖、能改，不用切窗口。",
+  "version": "0.10.0",
+  "description": "在 DeepSeek Harness 对话里操作曲线、思维导图、流水线、排队模拟、引脚图和三维演示，调参后带着读数继续提问。",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/wuyuanjiang1/dsh-widget.git"
@@ -41,7 +41,7 @@
   "scripts": {
     "build": "node build.mjs",
     "build:rig": "node test/rig/build.mjs",
-    "test": "tsx test/prims.test.mts && tsx test/state.test.mts && tsx test/graph.test.mts && tsx test/mind-map.test.mts && tsx test/program.test.mts && tsx test/repair.test.mts && node test/host-static.test.mjs && tsx test/runtime-check.test.mts && tsx test/skill.test.mts && tsx test/tex.test.mts && tsx test/math.test.mts && tsx test/demo.test.mts && tsx test/demo-state.test.mts && tsx test/scene.test.mts && tsx test/program-view.test.mts && tsx test/sandbox.test.mts && tsx test/render-tool.test.mts && tsx test/plot-drag.test.mts && tsx test/hanoi.test.mts && tsx test/tail-replay.test.mts && tsx test/draft.test.mts && tsx test/mind-state.test.mts && tsx test/revision.test.mts && tsx test/selection-spec.test.mts && tsx test/selection-flow.test.mts",
+    "test": "tsx test/prims.test.mts && tsx test/state.test.mts && tsx test/graph.test.mts && tsx test/mind-map.test.mts && tsx test/program.test.mts && tsx test/program-params.test.mts && tsx test/repair.test.mts && tsx test/html-preflight.test.mts && tsx test/pinout.test.mts && tsx test/flow-protocol.test.mts && tsx test/flow-engine.test.mts && tsx test/activity.test.mts && tsx test/flow-view.test.mts && node test/host-static.test.mjs && tsx test/runtime-check.test.mts && tsx test/skill.test.mts && tsx test/tex.test.mts && tsx test/math.test.mts && tsx test/demo.test.mts && tsx test/demo-dock.test.mts && tsx test/demo-state.test.mts && tsx test/demo-issue.test.mts && tsx test/demo-fields.test.mts && tsx test/scene.test.mts && tsx test/program-view.test.mts && tsx test/sandbox.test.mts && tsx test/render-tool.test.mts && tsx test/plot-drag.test.mts && tsx test/hanoi.test.mts && tsx test/tail-replay.test.mts && tsx test/draft.test.mts && tsx test/mind-state.test.mts && tsx test/mind-focus.test.mts && tsx test/compare-state.test.mts && tsx test/figure-svg.test.mts && tsx test/revision.test.mts && tsx test/selection-spec.test.mts && tsx test/selection-flow.test.mts && tsx test/bundle-plot.test.mts && tsx test/e2e-graph.test.mts",
     "check": "npm run typecheck && npm run build && npm test",
     "typecheck": "tsc --noEmit"
   },
@@ -66,8 +66,10 @@
     "@types/node": "^22.20.8",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "acorn": "8.19.0",
     "esbuild": "0.28.2",
     "jsdom": "^31.0.1",
+    "parse5": "8.1.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tsdown": "^0.23.8",

@@ -1,13 +1,18 @@
+import { FigureExport } from './figure-export.tsx'
+import { Slider } from './controls.tsx'
+import { CardHeader, ResetButton } from './card-ui.tsx'
 import React, { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import { compileExpr, plotNumber as fmt, plotValue as display, type Plot, type Damping } from '../shared/protocol.ts'
 import { jsExprToTex } from '../shared/tex.ts'
 import { MathView } from './math-view.tsx'
-import { useSelection } from './use-selection.ts'
+import { useBaseline, useSelection } from './use-selection.ts'
 
 type Curve = (x:number)=>number|null
 type ChartProps = Pick<Plot,'xMin'|'xMax'|'yMin'|'yMax'|'at'|'height'|'label'|'compareLabel'> & {
   main:Curve
   reference?:Curve
+  canCompare?:boolean
+  note?:string
   xLabel?:string
   description:string
 }
@@ -102,9 +107,14 @@ function Chart(props:ChartProps) {
   const height=props.height??clamp(Math.round(width*.44),174,285)
   const low=data ? (fit ? Math.min(data.low,data.min) : data.low) : 0
   const high=data ? (fit ? Math.max(data.high,data.max) : data.high) : 1
-  const ys=grid(low,high,6)
-  const xs=grid(xMin,xMax,width<400?4:7)
+  const ys=grid(low,high,clamp(Math.floor((height-34)/23),2,6))
   const left=12+7*Math.max(3,...ys.map(y=>axisText(y).length))
+  // Thin long tick labels rather than overlapping them on a narrow screen.
+  const ticksX=grid(xMin,xMax,width<400?4:7)
+  const pitch=10+7*Math.max(...ticksX.map(x=>axisText(x).length),2)
+  const spacing=(ticksX[1]-ticksX[0])/(xMax-xMin)*(width-left-42)
+  const stride=spacing>0?Math.max(1,Math.ceil(pitch/spacing)):1
+  const xs=ticksX.filter((_,i)=>i%stride===0)
   const right=width-Math.max(13,4*Math.max(...xs.map(x=>axisText(x).length))), top=10, bottom=height-24
   const paths=useMemo(()=>data && [data.points,data.other].map(p=>linePath(p,low,high,left,right,top,bottom)),[data,low,high,left,right,bottom])
   const sx=(x:number)=>left+(x-xMin)/(xMax-xMin)*(right-left)
@@ -132,7 +142,8 @@ function Chart(props:ChartProps) {
   const marker=(v:number|null,color:string)=>sensible(v) && v>=low && v<=high &&
     <circle cx={sx(pos)} cy={sy(v)} r="4" fill={color} stroke="var(--wt-paper)" strokeWidth="1.5"/>
   return <>
-    <div className="wt-readout">
+    <div className="wt-readout" data-compare={props.canCompare || undefined}
+      data-long={Math.max(label.length,compareLabel.length)>5 || undefined}>
       <span>{xLabel} = <b>{fmt(pos)}</b></span>
       <span className="wt-main-value">{label} <b>{display(value)}</b></span>
       {reference && <span className="wt-other-value">{compareLabel} <b>{display(second)}</b></span>}
@@ -160,9 +171,11 @@ function Chart(props:ChartProps) {
       {marker(second,'var(--wt-other)')}
       {marker(value,'var(--wt-main)')}
     </svg>
-    {!data ? <div className="wt-sub">此范围内没有可绘制的有限值，请检查定义域。</div> :
-      data.clipped && <button type="button" className="wt-link" onClick={()=>setFit(!fit)}>
-        {fit?'恢复指定纵轴':'部分数据超出纵轴，显示完整曲线'}</button>}
+    {props.note && <div className="wt-plot-hint">
+      {!data ? '此范围内没有可绘制的有限值，请检查定义域。' :
+        data.clipped ? <button type="button" className="wt-link" onClick={()=>setFit(!fit)}>
+          {fit?'恢复指定纵轴':'部分数据超出纵轴，显示完整曲线'}</button> : props.note}
+    </div>}
   </>
 }
 
@@ -170,6 +183,9 @@ export function PlotView({spec}:{spec:Plot}) {
   const {params=[],compare,expr}=spec
   const initial=useMemo(()=>Object.fromEntries(params.map(p=>[p.name,p.value])),[spec])
   const [values,setValues]=useSelection<Record<string,number>>('params',initial)
+  // selectionSpec.restore validates and copies a complete parameter set.
+  const baseline=useBaseline()
+  const pinned=!compare && baseline && typeof baseline==='object' ? baseline as Record<string,number> : undefined
   const changed=params.some(p=>values[p.name]!==p.value)
   const [fn,other]=useMemo(()=>{
     const names=params.map(p=>p.name)
@@ -178,24 +194,23 @@ export function PlotView({spec}:{spec:Plot}) {
   const main=useMemo(()=>(x:number)=>fn({...values,x}),[values,fn])
   const reference=useMemo(()=>{
     if(other) return (x:number)=>other({...values,x})
+    if(pinned) return (x:number)=>fn({...pinned,x})
     if(changed) return (x:number)=>fn({...initial,x})
     return undefined
-  },[changed,other,values,initial,fn])
+  },[changed,other,values,initial,fn,pinned])
   return <div className="wt-root wt-chart" style={spec.width ? {maxWidth:spec.width} : undefined}>
-    {spec.title && <div className="wt-title">{spec.title}</div>}
+    <CardHeader icon="plot" title={spec.title || '函数图像'}>
+      {params.length>0 && <ResetButton disabled={!changed} label="重置参数" onReset={()=>setValues(initial)}/>}
+      <FigureExport/>
+    </CardHeader>
     {(!compare || spec.formula) && <MathView latex={spec.formula??'y = '+jsExprToTex(expr)} display/>}
     <Chart {...spec} main={main} reference={reference} label={spec.label??(compare?'主曲线':'y')}
-      compareLabel={compare ? spec.compareLabel : '初始值'} description={'函数图 y = '+expr}/>
-    {params.map(p=><label className="wt-slider" key={p.name}>
-      <span>{p.label??p.name}</span>
-      <input type="range" min={p.min} max={p.max} step={p.step} value={values[p.name]}
-        onChange={e=>{const v=e.currentTarget.valueAsNumber;setValues(old=>({...old,[p.name]:v}))}}/>
-      <span className="vv">{fmt(values[p.name])}</span>
-    </label>)}
-    <div className="wt-chart-foot">
-      <span>点击或按左右键读数{!compare && params.length>0?' · 调参后虚线显示初始值':''}</span>
-      {params.length>0 && <button type="button" className="wt-link" disabled={!changed} onClick={()=>setValues(initial)}>重置参数</button>}
-    </div>
+      canCompare={!!compare||!!params.length} compareLabel={compare ? spec.compareLabel : pinned?'对照值':'初始值'}
+      note={!compare && params.length && !pinned?'点击固定读数 · 调参后虚线为初始值':'点击或按左右键固定读数'} description={'函数图 y = '+expr}/>
+    {pinned && <div className="wt-pinned-label">虚线对照 · {params.map(p=>(p.label??p.name)+' = '+fmt(pinned[p.name])).join('、')}</div>}
+    {params.map(p=><Slider key={p.name} label={p.label??p.name}
+      min={p.min} max={p.max} step={p.step} value={values[p.name]??p.value}
+      onChange={v=>setValues(old=>({...old,[p.name]:v}))}/>)}
   </div>
 }
 
@@ -216,23 +231,27 @@ export const dampingMode=(z:number)=>z===0?'无阻尼':z<1?'欠阻尼':z===1?'�
 export function DampingView({spec}:{spec:Damping}) {
   const [z,setZ]=useSelection('ratio',spec.ratio)
   const main=useMemo(()=>(t:number)=>displacement(z,t),[z])
-  const critical=useMemo(()=>(t:number)=>displacement(1,t),[])
+  const baseline=useBaseline()
+  const pinned=typeof baseline==='number'
+  const reference=useMemo(()=>(t:number)=>displacement(pinned?baseline:1,t),[baseline])
   const mode=dampingMode(z)
-  return <div className="wt-root wt-chart">
-    <div className="wt-title">{spec.title || '阻尼对自由振动的影响'}</div>
-    <div className="wt-sub">从静止释放，初始位移为 1。横轴为归一化时间 τ = ω₀t。</div>
-    <Chart main={main} reference={z===1?undefined:critical} xMin={0} xMax={15} yMin={-1} yMax={1}
-      at={5} label={mode} xLabel="τ" compareLabel="临界阻尼" description="不同阻尼比下的位移"/>
-    <label className="wt-slider">阻尼比 ζ
-      <input type="range" min={0} max={3} step={.01} value={z} onChange={e=>setZ(e.currentTarget.valueAsNumber)}/>
-      <span className="vv">{fmt(z)}</span>
-    </label>
-    <div className="wt-chart-foot">
-      <div className="wt-row">{[.25,1,2].map((n,i)=><button key={n} type="button" className="wt-btn"
-        aria-pressed={z===n} onClick={()=>setZ(n)}>{['欠阻尼','临界阻尼','过阻尼'][i]}</button>)}</div>
-      <button type="button" className="wt-link" disabled={z===spec.ratio} onClick={()=>setZ(spec.ratio)}>复位</button>
+  return <div className="wt-root wt-chart wt-damping">
+    <CardHeader icon="plot" title={spec.title || '阻尼对自由振动的影响'}>
+      <ResetButton disabled={z===spec.ratio} onReset={()=>setZ(spec.ratio)}/>
+      <FigureExport/>
+    </CardHeader>
+    <div className="wt-sub">从位移 1 处静止释放 · 归一化时间 τ = ω₀t</div>
+    <Chart main={main} reference={z===1 && !pinned?undefined:reference} canCompare xMin={0} xMax={15} yMin={-1} yMax={1}
+      at={5} label={mode} xLabel="τ" compareLabel={pinned?'自选对照':'临界阻尼'} description="不同阻尼比下的位移"/>
+    {pinned && <div className="wt-pinned-label">虚线对照 · 阻尼比 ζ = {fmt(baseline)}</div>}
+    <div className="wt-damping-controls">
+      <Slider label="阻尼比 ζ" min={0} max={3} step={.01} value={z} onChange={setZ}/>
+      <div className="wt-segments" role="group" aria-label="阻尼预设">
+        {[.25,1,2].map((n,i)=><button key={n} type="button"
+          aria-pressed={z===n} onClick={()=>setZ(n)}>{['欠阻尼','临界阻尼','过阻尼'][i]}</button>)}
+      </div>
     </div>
-    <div className="wt-note">{z===0?'没有阻力，振幅保持不变。':z<1?'小球会越过平衡位置，振幅逐渐衰减。':
-      z===1?'恰好不越过平衡位置，在不振荡的响应中回到平衡附近最快。':'不再振荡，但阻力过大，回到平衡附近反而更慢。'}</div>
+    <div className="wt-note">{z===0?'没有阻力，振幅保持不变。':z<1?'小球越过平衡位置，振幅逐渐衰减。':
+      z===1?'在不振荡的情况下，回到平衡附近最快。':'阻力过大，回到平衡附近反而更慢。'}</div>
   </div>
 }
