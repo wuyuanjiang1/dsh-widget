@@ -2,7 +2,7 @@
 
 在 DeepSeek Harness 的回答里拖动曲线、单步运行算法，或让一条生产线停下来。调好参数后，点 **用当前状态追问**，就能带着此刻的读数继续讨论。
 
-**[下载 v0.10.0 安装包](https://github.com/wuyuanjiang1/dsh-widget/releases/download/v0.10.0/dsh-widget-0.10.0.zip)** · [版本说明](https://github.com/wuyuanjiang1/dsh-widget/releases/tag/v0.10.0) · [快速安装](#快速安装) · [试用提示词](#试用提示词) · [控件示例](docs/examples.md)
+**[下载 v0.10.1 安装包](https://github.com/wuyuanjiang1/dsh-widget/releases/download/v0.10.1/dsh-widget-0.10.1.zip)** · [版本说明](https://github.com/wuyuanjiang1/dsh-widget/releases/tag/v0.10.1) · [快速安装](#快速安装) · [试用提示词](#试用提示词) · [控件示例](docs/examples.md)
 
 > 做一条 12 个工位的自动包装线，安排三处分流和合流。让我调快投件速度，堵住最后的码垛工位，再观察哪条传送带先装满。
 
@@ -12,15 +12,19 @@
 
 ## 快速安装
 
+**已升级到 DSH 0.4 的用户请安装 v0.10.1 或更新版本。** 如果市场仍显示旧版，可以先用下方 ZIP 升级。旧版插件在 DSH 0.4 上可能提示版本不兼容，或启动时提示 `widget:protocol` 注册失败。
+
 - **从插件市场安装**　在 DSH 的 Open Market 搜索 `@wuyuan/dsh-widget`，安装并启用。市场按维护者复核过的提交更新，版本可能晚于 GitHub。
-- **从 ZIP 安装**　[下载安装包](https://github.com/wuyuanjiang1/dsh-widget/releases/download/v0.10.0/dsh-widget-0.10.0.zip)并解压。在 DSH 桌面端打开 **插件 → Add plugin**，选择包含 `package.json` 的 `dsh-widget-0.10.0` 目录。安装包已含构建产物。[下载 SHA-256 校验文件](https://github.com/wuyuanjiang1/dsh-widget/releases/download/v0.10.0/dsh-widget-0.10.0.zip.sha256)
+- **从 ZIP 安装**　[下载安装包](https://github.com/wuyuanjiang1/dsh-widget/releases/download/v0.10.1/dsh-widget-0.10.1.zip)并解压。在 DSH 桌面端打开 **插件 → Add plugin**，选择包含 `package.json` 的 `dsh-widget-0.10.1` 目录。安装包已含构建产物。[下载 SHA-256 校验文件](https://github.com/wuyuanjiang1/dsh-widget/releases/download/v0.10.1/dsh-widget-0.10.1.zip.sha256)
 
 启用后新建对话，试着发送「画一条正弦曲线，让我把振幅从 0 拖到 3」。振幅为 0 时，曲线应变成水平线。曲线、流程模拟和引脚图可以直接用。**HTML 和三维演示**需要开启 DSH 的 **代码工作工具**，三维演示还需要 WebGL2。
 
 <details>
 <summary>兼容版本、命令行安装与升级</summary>
 
-插件声明支持 Node.js ≥ 20 和 DSH `^0.2.2-rc.1 || ^0.3.0-rc.1`。桌面端已在 macOS 的 DSH 0.3.0-rc.4 上试用。旧宿主缺少原生 Markdown 围栏接口时，只支持普通 JSON 图表。
+插件要求 Node.js ≥ 20，支持的 DSH 版本范围为 `^0.2.2-rc.1 || ^0.3.0-rc.1 || ^0.4.0-rc.1`。旧宿主缺少原生 Markdown 围栏接口时，只支持普通 JSON 图表。
+
+在 DSH 0.4.0-rc.1 上，直接调用出图工具和通过 `run_code` 调用（PTC 模式）都可以在回答末尾显示卡片。两种模式都支持重新打开会话、带读数追问和更新已有图表，无需手动切换出图方式。
 
 已安装 `dsh` 命令时，也可以用 Git 安装。在希望长期保留插件的目录执行以下命令。
 

@@ -113,6 +113,16 @@ export function readCard(value: unknown): Card | null {
   return null
 }
 
+const MAX_ARGS_LENGTH = 16000
+// Native calls log a JSON string, PTC logs the already parsed object. Keep
+// the same size limit for the fallback and never truncate into valid JSON.
+export function widgetArgs(value:unknown):string {
+  try {
+    const raw = typeof value==='string' ? value : record(value) ? JSON.stringify(value) : ''
+    return raw && raw.length<=MAX_ARGS_LENGTH ? raw : ''
+  } catch { return '' }
+}
+
 export function receipt(meta: unknown, content: unknown, argsRaw?: string): Card | null {
   const placeholder=meta!==undefined && meta!==null
   // Some versions supply an empty envelope for normal tool results. Never
@@ -121,7 +131,7 @@ export function receipt(meta: unknown, content: unknown, argsRaw?: string): Card
     return readCard(meta)
   }
   // Some host versions retain only the tool arguments and the textual result.
-  if (!argsRaw || argsRaw.length > 16000 || !Array.isArray(content) ||
+  if (!argsRaw || argsRaw.length > MAX_ARGS_LENGTH || !Array.isArray(content) ||
       content.length !== 1 || content[0]?.type !== 'text' || typeof content[0].text !== 'string') return null
   try {
     const args=JSON.parse(argsRaw)

@@ -16,6 +16,7 @@ export const choice: Record<Mode,string> = {
 export type RenderContext = {
   agent?:{session?:{id?:unknown}}
   callId?:string
+  rootCallId?:string
   concludeTurn?:()=>void
   signal?:AbortSignal
 }
@@ -158,11 +159,25 @@ function pinReading(card:Card) {
     '可点分组高亮或点单脚读说明。用卡片名称指引操作，实际展示顺序由客户端决定。'
 }
 
+type RenderResult = Card & {summary?:string}
+
+function resultText(card:Card) {
+  const reading=initialReading(card)
+  const action=card.update?' 已提交更新。客户端核对版本并预览成功后才替换原图。只解释图上要观察的变化，不要宣称已经替换。':' 已出图。'
+  return '[widget:ok] '+card.id+action+hanoiReading(card)+pinReading(card)+flowReading(card)+
+    (reading?reading.description+'。'+reading.crossing+'按读数核对所问位置和数值，若前文有误请纠正。只报题目所问的数值。解释趋势用原公式，勿另举未经核算的年份、增量或增长率。':'')+
+    (card.kind==='pinout' && !card.update
+      ? '引脚图已交付，本轮无需再次调用 widget_render。只要引脚图时结束。需要解释时按回执补充。另需实验时，下一条直接写完整 widget-html 围栏。用 HTML 控件、信号和读数搭配现有引脚图即可，省去重复的芯片图。'
+      : '无需再调用工具确认。已答完或用户只要图时直接结束，否则只用正文补上答案。')+
+    (card.update?'\n'+marker(card.id,card.update):'')
+}
+
 export function createRenderTool(turnOf:(exec:RenderContext)=>{request:string;text:string}|undefined) {
   return {
     name: TOOL,
     description:'在当前对话中直接交付交互图。支持函数对比、阻尼振动、二分查找、汉诺塔、流水线与排队仿真、DIP 芯片引脚图、思维导图、四季与日地月、正方体截面、正八面体、内接四面体、正方形旋转重叠、三叶结。输入声明式 JSON。',
-    guidance: {order:'STRUCTURED_OUTPUT',text:guidance},
+    // DSH 0.4 removed STRUCTURED_OUTPUT. TOOLS_SDK exists on all supported hosts.
+    guidance: {order:'TOOLS_SDK',text:guidance},
     parameters:{
       type:'object', additionalProperties:false, required:['id','title','spec'],
       properties:{
@@ -176,21 +191,13 @@ export function createRenderTool(turnOf:(exec:RenderContext)=>{request:string;te
     output:{
       schema:{type:'object',additionalProperties:false,required:['card','id','title','kind','code'],
         properties:{card:{type:'string'},id:{type:'string'},title:{type:'string'},kind:{type:'string'},code:{type:'string'},
+          summary:{type:'string',description:'PTC 模式可用 inspect 查看出图回执与初始读数'},
           update:{type:'object',additionalProperties:false,required:['baseVersion','token'],
             properties:{baseVersion:{type:'integer'},token:{type:'string'}}}}},
-      presentationMeta: (_args:unknown, card:Card) => card,
-      render: (_args:unknown, card:Card) => {
-        const reading=initialReading(card)
-        const action=card.update?' 已提交更新。客户端核对版本并预览成功后才替换原图。只解释图上要观察的变化，不要宣称已经替换。':' 已出图。'
-        return [{type:'text',text:'[widget:ok] '+card.id+action+hanoiReading(card)+pinReading(card)+flowReading(card)+
-          (reading?reading.description+'。'+reading.crossing+'按读数核对所问位置和数值，若前文有误请纠正。只报题目所问的数值。解释趋势用原公式，勿另举未经核算的年份、增量或增长率。':'')+
-          (card.kind==='pinout' && !card.update
-            ? '引脚图已交付，本轮无需再次调用 widget_render。只要引脚图时结束。需要解释时按回执补充。另需实验时，下一条直接写完整 widget-html 围栏。用 HTML 控件、信号和读数搭配现有引脚图即可，省去重复的芯片图。'
-            : '无需再调用工具确认。已答完或用户只要图时直接结束，否则只用正文补上答案。')+
-          (card.update?'\n'+marker(card.id,card.update):'')}]
-      },
+      presentationMeta: (_args:unknown, {summary:_, ...card}:RenderResult) => card,
+      render: (_args:unknown, card:RenderResult) => [{type:'text',text:card.summary ?? resultText(card)}],
     },
-    async execute(args:unknown, exec:RenderContext) {
+    async execute(args:unknown, exec:RenderContext):Promise<RenderResult> {
       exec.signal?.throwIfAborted()
       if (!args || typeof args!=='object' || Array.isArray(args)) throw new Error('[widget:invalid] 需要图表对象')
       const {baseVersion,...input}=args as Record<string,unknown>
@@ -204,7 +211,9 @@ export function createRenderTool(turnOf:(exec:RenderContext)=>{request:string;te
       if (update && card.kind==='scene') throw new Error('[widget:invalid] 三维预览请另取 id 创建，不可覆盖原图')
       if (update) card.update=update
       if (input.finish===true && turn && canEndWithCard(turn.request,turn.text,card)) exec.concludeTurn?.()
-      return card
+      // Program calls receive the structured value, not output.render's text.
+      // Keep the same receipt accessible without storing it in card metadata.
+      return exec.rootCallId && exec.rootCallId!==exec.callId ? {...card,summary:resultText(card)} : card
     },
   }
 }

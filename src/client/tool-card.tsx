@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useSyncExternalStore, type ComponentType } from 'react'
-import { TOOL, receipt, readCard, validateGraphInput, type Card } from '../shared/render.ts'
+import { TOOL, receipt, readCard, validateGraphInput, widgetArgs, type Card } from '../shared/render.ts'
 import { validateFlow } from '../shared/flow.ts'
 import { validatePinout } from '../shared/pinout.ts'
 import { validateWidget } from '../shared/protocol.ts'
@@ -19,6 +19,16 @@ type ToolEvent = {
     turn:number; name?:string; arguments?:string; callId?:string; meta?:unknown
     message?:{source?:{callId?:string}; content?:unknown; isError?:boolean}
   }
+}
+
+function addCard(previous:Entry[],card:Card,call:string) {
+  const entries=previous.slice()
+  const index=entries.findIndex(item=>item.card.id===card.id)
+  // A row may already have committed one proposal before the tail mounts.
+  // Keep proposals distinct until the session's accepted slot is known.
+  if (index<0 || card.update || entries[index].card.update) entries.push({card,calls:[call]})
+  else entries[index]={card,calls:[...entries[index]!.calls,call]}
+  return entries
 }
 
 // Derive cards from the host's replayable events, never from other sessions or raw Markdown.
@@ -43,13 +53,7 @@ export const widgetTurns = {
     pending.delete(call)
     const card=msg.isError ? null : receipt(data.meta,msg.content,state.pending.get(call))
     if (!card) return {...state,pending}
-    const entries=state.entries.slice()
-    const index=entries.findIndex(item=>item.card.id===card.id)
-    // A row may already have committed one proposal before the tail mounts.
-    // Keep proposals distinct until the session's accepted slot is known.
-    if (index<0 || card.update || entries[index].card.update) entries.push({card,calls:[call]})
-    else entries[index]={card,calls:[...entries[index]!.calls,call]}
-    return {...state,pending,entries}
+    return {...state,pending,entries:addCard(state.entries,card,call)}
   },
   buildLocationData({state}:{state?:TurnState},scope:string) {
     if (scope!=='turn' || !state?.entries.length) return null
@@ -57,15 +61,50 @@ export const widgetTurns = {
   },
 }
 
+// Nested calls have no data.turn. DSH supplies their turn via the resolved
+// location, after match(). Fold settled dispatches in session order and let
+// only turn/end publish the turn key. Never inspect the run_code program.
+const PTC_KEY = 'dsh-widget-ptc'
+type Dispatch = {type:string;seq:number;data:{
+  turn?:number;name?:string;subCallId?:string;isError?:boolean;meta?:unknown;content?:unknown;arguments?:unknown
+}}
+type DispatchState = {turn:number;entries:Entry[];closed:boolean}
+type Reader = {previous(kind:string):{state:DispatchState}|undefined}
+export const ptcTurns = {
+  kind:PTC_KEY,
+  match({type,seq,data}:Dispatch) {
+    if (type==='turn/end' && Number.isInteger(data?.turn)) return {id:'end:'+data.turn,role:'start'}
+    if (type!=='tool/ptc-dispatch' || data?.name!==TOOL || data.isError!==false ||
+      typeof data.subCallId!=='string' || !data.subCallId || !Number.isSafeInteger(seq)) return null
+    return {id:'dispatch:'+seq,role:'start'}
+  },
+  start(_:unknown,{event,location}:{event:Dispatch;location?:{turn?:{turn:number}}},reader?:Reader):DispatchState {
+    const {data}=event
+    const closed=event.type==='turn/end'
+    const turn=closed?data.turn:location?.turn?.turn
+    if (turn===undefined || !Number.isSafeInteger(turn) || turn<0) return {turn:-1,entries:[],closed}
+    const prev=reader?.previous?.(PTC_KEY)?.state
+    const entries=prev?.turn===turn && !prev.closed ? prev.entries : []
+    if (closed || !data.subCallId) return {turn,entries,closed}
+    const card=receipt(data.meta,data.content,widgetArgs(data.arguments))
+    return {turn,closed,entries:card ? addCard(entries,card,data.subCallId) : entries}
+  },
+  update:({state}:{state:DispatchState})=>state,
+  buildLocationData({state}:{state?:DispatchState},scope:string) {
+    if (scope!=='turn' || !state?.closed || !state.entries.length) return null
+    return {kind:'turn',key:PTC_KEY,turn:state.turn,value:state.entries}
+  },
+}
+
 type Hook = (selector:(v:boolean)=>boolean)=>boolean
 type Base = {sessionId:string;useInteractivePreview?:Hook;appendToDraft?:(text:string)=>boolean}
-type Row = Base & {phase:string;callId:string;block:{meta?:unknown;content?:unknown;isError?:boolean;call?:{argsRaw?:string}}}
+type Row = Base & {phase:string;callId:string;block:{meta?:unknown;content?:unknown;isError?:boolean;call?:{argsRaw?:string}|null}}
 type Turn = Base & {turn:{data:{get:(key:string)=>unknown}}}
 export type Host = DraftHost & {
   slots:{inject:(name:string,cb:()=>unknown)=>unknown;register:(spec:object,view:unknown)=>()=>void}
   configForms:{developerTools:{enabled:unknown}}
   inject?:(keys:string[],cb:(ctx:Host)=>unknown)=>unknown
-  uiConversation?:{events:{register:(def:typeof widgetTurns)=>()=>void}}
+  uiConversation?:{events:{register:(def:typeof widgetTurns|typeof ptcTurns)=>()=>void}}
 }
 const disabled: Hook = () => false
 const toolSource=(callId:string,card:Card)=>'tool:'+callId+'\n'+card.code
@@ -238,12 +277,12 @@ export function registerCards(ctx:Host, Widget:ComponentType<{code:string;lang:s
     return <View {...base} card={selected.card} callId={selected.calls.at(-1)}/>
   }
   function Tail({turn,sessionId,useInteractivePreview,appendToDraft}:Turn) {
-    const raw=turn.data.get(DATA_KEY)
-    const entries=React.useMemo<Entry[]>(()=>Array.isArray(raw) ? raw.flatMap(entry=>{
+    const raw=turn.data.get(DATA_KEY), nested=turn.data.get(PTC_KEY)
+    const entries=React.useMemo<Entry[]>(()=>[raw,nested].flatMap(list=>Array.isArray(list) ? list.flatMap(entry=>{
       if (!record(entry) || !Array.isArray(entry.calls)) return []
       const card=readCard(entry.card)
       return card ? [{card,calls:entry.calls.filter(c=>typeof c==='string')}] : []
-    }) : [],[raw])
+    }) : []),[raw,nested])
     useLayoutEffect(()=>{
       if (entries.length) return owner.mount(entries.flatMap(entry=>entry.calls.map(call=>key(sessionId,call))))
     },[sessionId,entries])
@@ -264,11 +303,12 @@ export function registerCards(ctx:Host, Widget:ComponentType<{code:string;lang:s
   ctx.inject?.(['uiConversation'], scope=>{
     const events=scope.uiConversation?.events
     if (!events?.register) return
+    const disposePtc=events.register(ptcTurns)
     const dispose=events.register(widgetTurns)
     scope.slots.inject('conversation.chat.turnTail',()=>{
       try { return scope.slots.register({name:'conversation.chat.turnTail',id:'dsh-widget/tail',order:45,inject},Tail) }
       catch { return undefined } // Earlier chain-slot hosts retain the tool row.
     })
-    return dispose
+    return ()=>{dispose();disposePtc()}
   })
 }

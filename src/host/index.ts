@@ -1,6 +1,6 @@
 /** 在系统提示中保留交付和选型规则，完整协议及可运行示例由 widget skill 提供。 */
 import { choice, missingVisual, textOnly, createRenderTool, type Mode, type RenderContext } from './visual.ts'
-import { TOOL, receipt } from '../shared/render.ts'
+import { TOOL, receipt, widgetArgs } from '../shared/render.ts'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -38,6 +38,8 @@ export const Config = z?.object({
 export const SECTION_TEXT = `## widget 对话内交互图形
 
 优先遵守用户要求。只要文字、源码、文件时不附加组件。闲聊、口算、简单查值、翻译、改写和普通列表直接用文字。缺少必要数据先询问，不编造。解释题先回答再交付图。用曲线回答具体数值或差额时，先用 widget_render 指定 at 获取读数，再依据读数写正文。内置图能满足全部交互时优先用 widget_render。可运行的流水线、传送带分拣、并联窗口或门诊排队等仿真优先用 widget_render 的 flow，工位连接、堵塞、日志、时钟和排队均为内置功能。DIP 芯片引脚图优先用 pinout，ADC0809-N 的 PDIP-28 顶视图有内置引脚表，无需自写脚本。电路实验台、仪器仿真、机械动画等需要自定义联动时，先加载 widget-lab（缺少时用 widget），直接输出完整 widget-html 围栏和一句操作提示。内置组件无法表达的自定义仿真在最终回答用 widget-html 交付。引脚图加实验用两个相邻围栏，先 widget 只放 pinout 对象，后 widget-html 放完整实验。工具不可用时也按技能给出围栏。单纯交付对话内图形时，不查源码、不读写文件、不运行 shell。
+
+仅当宿主只提供 run_code 且列出 tools.widget_render 时，在程序内用 inspect((await tools.widget_render(args)).summary) 一次出图并查看回执。args 为本次的参数对象。不要重复调用或贴出程序。
 
 以下为围栏备选写法。
 - 三维用 \`widget-3d 短标题\`。日地月和四季用 solar，单平面截正方体用 cube-section，正方体内接正四面体用 cube-tetrahedron，正八面体用 octahedron，同心等大正方形旋转重叠用 square-overlap，三叶结用 knot。组合几何体写 objects 和可选 links，复杂造型用内联脚本 DSH3D.show(model) 或 DSH3D.show(model,t=>{...})。需要额外控件或特殊交互时才自建 Three.js 页面。
@@ -156,7 +158,7 @@ export function apply(ctx: Context, config?: {visualMode?:Mode}): void {
 
   ctx.systemPrompt.section({
     name: 'widget:protocol',
-    order: ctx.systemPrompt.getSectionOrder('STRUCTURED_OUTPUT') + 1,
+    order: ctx.systemPrompt.getSectionOrder(renderTool.guidance.order) + 1,
     text: SECTION_TEXT + '\n\n' + choice[mode],
   })
 
@@ -226,7 +228,8 @@ function installTurnTracking(ctx: Context): (exec:RenderContext)=>{request:strin
         return
       }
       const data = event.data as {
-        source?:{kind?:string}; content?:unknown; name?:string; callId?:string; arguments?:string
+        source?:{kind?:string}; content?:unknown; name?:string; callId?:string; arguments?:unknown
+        subCallId?:string; isError?:boolean
         message?:{source?:{callId?:string};isError?:boolean;content?:unknown}; meta?:unknown
       } | undefined
       if (event.type === 'user/message' && data?.source?.kind === 'user') {
@@ -234,17 +237,20 @@ function installTurnTracking(ctx: Context): (exec:RenderContext)=>{request:strin
         state.request = textOfContent(data.content)
         state.text = ''
       }
-      if (event.type === 'tool/call' && data?.name === TOOL && data.callId) {
-        stateOf(id).calls.set(data.callId,(data.arguments ?? '').slice(0,16001))
-      }
-      if (event.type === 'tool/result' && data?.message) {
-        const call = data.message.source?.callId
+      // PTC runs widget_render inside run_code. The outer result can be empty
+      // even after a successful dispatch, and must never authorize a revision.
+      const start = event.type === 'tool/call' ? data?.callId
+        : event.type === 'tool/ptc-dispatch-start' ? data?.subCallId : undefined
+      if (start && data?.name === TOOL) stateOf(id).calls.set(start,widgetArgs(data.arguments))
+      const nested = event.type === 'tool/ptc-dispatch' && data?.name === TOOL
+      const result = nested ? data : event.type === 'tool/result' ? data?.message : undefined
+      if (result) {
+        const call = nested ? data.subCallId : data?.message?.source?.callId
         const state = states.get(id)
-        if (call && state?.calls.has(call)) {
-          // Retry only our own validation failures. Never bypass a denial, cancellation or unknown tool failure.
-          if (!data.message.isError && receipt(data.meta,data.message.content,state.calls.get(call))) state.delivered = true
-          if (!data.message.isError || textOfContent(data.message.content).includes('[widget:invalid]')) state.calls.delete(call)
-        }
+        if (!call || !state?.calls.has(call)) return
+        // Retry only our own validation failures. Never bypass a denial, cancellation or unknown tool failure.
+        if (!result.isError && receipt(data?.meta,result.content,state.calls.get(call))) state.delivered = true
+        if (!result.isError || textOfContent(result.content).includes('[widget:invalid]')) state.calls.delete(call)
       }
       if (event.type === 'assistant/message') {
         const text = textOfContent(data?.message?.content)

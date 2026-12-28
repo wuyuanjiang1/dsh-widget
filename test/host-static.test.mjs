@@ -6,6 +6,31 @@ import { apply } from '../lib/index.js'
 const bundle = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
 const fence = body => ['```widget', JSON.stringify(body), '```'].join('\n')
 
+// The registry also converts guidance.order into a prompt section. DSH 0.4
+// rejects a non-finite order on either path, even for an installed plugin.
+for (const legacy of [true,false]) {
+  const orders = new Map([['TOOLS_SDK',5000]])
+  if (legacy) orders.set('STRUCTURED_OUTPUT',9900)
+  const installed = new Map()
+  const systemPrompt = {
+    getSectionOrder: name => orders.get(name),
+    section({ name, order }) {
+      assert.ok(Number.isFinite(order), 'invalid prompt order for ' + name)
+      installed.set(name, order)
+    },
+  }
+  apply({
+    systemPrompt,
+    inject(keys, setup) {
+      if (keys.includes('tools')) setup({tools:{register({name,guidance}) {
+        systemPrompt.section({name,order:systemPrompt.getSectionOrder(guidance.order)})
+      }}})
+    },
+  })
+  assert.ok(installed.has('widget_render'))
+  assert.equal(installed.get('widget:protocol'), installed.get('widget_render') + 1)
+}
+
 // The real bundled provider must expose only one user-facing slash command.
 let provider
 apply({

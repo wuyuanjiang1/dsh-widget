@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import { createElement as h, act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { widgetTurns, registerCards } from '../src/client/tool-card.tsx'
+import { widgetTurns, ptcTurns, registerCards } from '../src/client/tool-card.tsx'
 import { TOOL, prepareCard, type Card } from '../src/shared/render.ts'
 
 const dom = new JSDOM('<!doctype html><main></main>', { pretendToBeVisual: true })
@@ -53,7 +53,7 @@ function replay(events: Ev[]) {
 
 // Mock host capturing registered slot views.
 const views = new Map<string, any>()
-let registeredDef: typeof widgetTurns | undefined
+const definitions=new Map<string,typeof widgetTurns|typeof ptcTurns>()
 const ctx = {
   configForms: { developerTools: { enabled: {} } },
   slots: {
@@ -64,12 +64,13 @@ const ctx = {
     },
   },
   inject(_keys: string[], cb: (c: unknown) => unknown) { cb(ctx) },
-  uiConversation: { events: { register(d: typeof widgetTurns) { registeredDef = d; return () => {} } } },
+  uiConversation: { events: { register(d: typeof widgetTurns|typeof ptcTurns) { definitions.set(d.kind,d);return () => {} } } },
 }
 // A pure, non-executing stand-in for Markdown widget fences.
 const WidgetStub = ({ code }: { code: string }) => h('div', { className: 'stub-widget', 'data-code': code })
 registerCards(ctx as never, WidgetStub)
-assert.equal(registeredDef, widgetTurns)
+assert.equal(definitions.get(widgetTurns.kind), widgetTurns)
+assert.equal(definitions.get(ptcTurns.kind), ptcTurns)
 const TailView = views.get('conversation.chat.turnTail')!
 const RowView = views.get(TOOL)!
 assert.ok(TailView && RowView)
@@ -121,6 +122,44 @@ try {
   assert.equal(entries.length, 2)
   assert.deepEqual(entries.map(e => e.card.code), [waveB.code, damp.code])
   assert.deepEqual(entries.map(e => e.calls), [['c1', 'c2'], ['c3']])
+
+  // DSH 0.4 records nested calls without data.turn. The host resolves the
+  // turn afterwards and permits just one publisher per turn and key.
+  let prev:ReturnType<typeof ptcTurns.start>|undefined
+  let seq=0
+  function project(type:string,data:Record<string,unknown>,turn=1) {
+    const event={type,seq:++seq,data}
+    if (!ptcTurns.match(event)) return null
+    const state=ptcTurns.start(null,{event,location:{turn:{turn}}},{
+      previous(kind){assert.equal(kind,ptcTurns.kind);return prev ? {state:prev} : undefined},
+    })
+    prev=state
+    assert.equal(ptcTurns.buildLocationData({state},'step'),null)
+    return ptcTurns.buildLocationData({state},'turn')
+  }
+  const nested=(subCallId:string,card:Card,extra={})=>({
+    rootCallId:'program',parentCallId:'program',subCallId,name:TOOL,isError:false,meta:card,content:okText(card),...extra,
+  })
+  const settle='tool/ptc-dispatch'
+  assert.equal(project('tool/ptc-dispatch-start',nested('pending',waveA)),null)
+  assert.equal(project(settle,nested('c1',waveA)),null)
+  assert.equal(project(settle,nested('c2',waveB,{meta:undefined,arguments:argsB})),null)
+  assert.equal(project(settle,nested('c3',damp,{meta:{},arguments:argsD})),null)
+  assert.equal(project(settle,nested('foreign',waveA,{name:'another_tool'})),null)
+  assert.equal(project(settle,nested('failed',waveA,{isError:true})),null)
+  assert.equal(project(settle,nested('bad',waveA,{meta:{...waveA,code:'not JSON'}})),null)
+  assert.equal(project(settle,nested('huge',waveA,{meta:undefined,arguments:{...argsA,padding:'z'.repeat(16000)}})),null)
+  assert.equal(project(settle,nested('cycle',waveA,{meta:undefined,arguments:{get self(){return this}}})),null)
+  const ptc=project('turn/end',{turn:1})
+  assert.deepEqual(ptc,{kind:'turn',turn:1,key:'dsh-widget-ptc',value:entries})
+  assert.equal(project('turn/end',{turn:2},2),null)
+  project(settle,nested('skipped',waveA),3)
+  assert.equal(project('turn/end',{turn:4},4),null)
+  await show({tailData:{[ptc!.key]:ptc!.value},rows:[{callId:'c1',card:waveA}]})
+  assert.equal(document.querySelectorAll('.stub-widget').length,2)
+  assert.equal(document.querySelectorAll('small').length,1)
+  await show({tailData:{[ptc!.key]:ptc!.value},body:jsonFence(argsB.spec)})
+  assert.equal(document.querySelectorAll('.stub-widget').length,1)
 
   const rows: RowSpec[] = [
     { callId: 'c1', card: waveA }, { callId: 'c2', card: waveB },

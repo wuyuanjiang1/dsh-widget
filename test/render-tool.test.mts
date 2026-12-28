@@ -360,6 +360,35 @@ for(const req of ['振幅有什么用','给我解释一下曲线','帮我画曲�
 }
 for(const reply of ['请提供数据','参数是什么？',fence(plot.spec)]) assert.deepEqual(corrections(ask,reply),[])
 assert.deepEqual(corrections(ask,answer,[call('a'),result('a')]),[])
+// In PTC the parent program can succeed with no output. Only the nested
+// dispatch, keyed by its opaque subCallId, counts as the delivery.
+const ptc={rootCallId:'program',parentCallId:'program',subCallId:'opaque-id',name:tool.name,arguments:plot}
+const dispatchStart={type:'tool/ptc-dispatch-start',data:ptc}
+const dispatch={type:'tool/ptc-dispatch',data:{...ptc,isError:false,content,meta:wave}}
+const program=event('tool/call',{name:'run_code',callId:'program',arguments:'{"code":"await tools.widget_render(args)"}'})
+assert.deepEqual(corrections(ask,answer,[program,dispatchStart,dispatch,result('program',null,false,[])]),[])
+assert.deepEqual(corrections(ask,answer,[dispatchStart,{...dispatch,data:{...dispatch.data,meta:undefined}}]),[])
+assert.equal(corrections(ask,answer,[program,result('program',wave)]).length,1)
+assert.equal(corrections(ask,answer,[dispatch]).length,1)
+assert.deepEqual(corrections(ask,answer,[dispatchStart,{...dispatch,data:{...ptc,isError:true,content:text('permission denied')}}]),[])
+assert.equal(corrections(ask,answer,[dispatchStart,{...dispatch,data:{...ptc,isError:true,content:text('[widget:invalid] bad spec')}}]).length,1)
+const nestedExec={agent:{session:{id:'ptc'}},callId:ptc.subCallId,rootCallId:ptc.rootCallId}
+const nested=await tool.execute(plot,nestedExec)
+assert.equal(nested.summary,content[0].text)
+assert.deepEqual(tool.output.render(plot,nested),content)
+assert.deepEqual(tool.output.presentationMeta(plot,nested),wave)
+assert.equal('summary' in await tool.execute(plot,{...nestedExec,rootCallId:ptc.subCallId}),false)
+emit('ptc',event('turn/start'))
+emit('ptc',event('user/message',{source:{kind:'user'},content:text('【图表 '+plot.id+' · v3 · Abcd1234】\n更新此图')}))
+emit('ptc',program)
+emit('ptc',dispatchStart)
+const revise={...plot,baseVersion:3}
+assert.deepEqual((await tool.execute(revise,nestedExec)).update,{baseVersion:3,token:'Abcd1234'})
+await assert.rejects(tool.execute(revise,{...nestedExec,callId:'program'}),/没有匹配/)
+await assert.rejects(tool.execute(revise,{...nestedExec,agent:{session:{id:'other'}}}),/没有匹配/)
+emit('ptc',dispatch)
+await assert.rejects(tool.execute(revise,nestedExec),/没有匹配/)
+emit('ptc',event('turn/end'))
 assert.deepEqual(corrections(ask,answer,[call('a'),result('a',null,true,text('permission denied'))]),[])
 assert.equal(corrections(ask,answer,[call('a'),result('a',null,true,text('[widget:invalid] xMin'))]).length,1)
 assert.equal(corrections(ask,fence({type:'plot'})).length,1)
@@ -378,7 +407,7 @@ const dispose=client({
   inject(_:string[],fn:Function){fn(this)},
   slots:{inject(_:string,cb:Function){cb()},register(spec:any,view:any){views.set(spec.key??spec.name,view);return ()=>{}}},
   configForms:{developerTools:{enabled:{}}},
-  uiConversation:{events:{register(d:typeof widgetTurns){def=d;return ()=>{}}}},
+  uiConversation:{events:{register(d:typeof widgetTurns){if(d.kind==='dsh-widget')def=d;return ()=>{}}}},
 } as any)
 const start=event('turn/start')
 assert.equal(def.match(start)?.role,'start')

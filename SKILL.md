@@ -16,6 +16,8 @@ description: 在 DSH 对话中生成或修改交互图、三维场景和实验�
 3. **内置图能完整满足**时调用 `widget_render`，传 `id`、`title` 和 `spec` 对象。用户只要可点引脚图时，一次 `pinout` 设 `finish:true`。还要逐项接线解释时设 `finish:false`，核对回执后补文字。阻尼用 `damping`，有序二分用 `binary-search`，汉诺塔用 `hanoi`，导图用 `mindmap`。三维预设的 spec 只传 `preset`。同轮修改沿用 ID，成功后不再重复贴图。仅用户只要图或正文已完整回答全部要求时可设 `finish:true`。
 4. **具体数值或差额**先用 `plot` 指定 `at`，设 `finish:false`。核对公式和横坐标，按回执回答所问数值、单位和原因，读数未定义时说明原因。一般解释题先讲机制或差异，再配图。避免预告代替回答。
 
+如果宿主仅提供 `run_code` 且工具列表中有 `tools.widget_render`，在程序里用 `inspect((await tools.widget_render(args)).summary)`。把 `args` 换成本题的参数对象。一次调用就能交付卡片并核对读数，省去重复调用和正文围栏。
+
 用户指定围栏或没有工具时直接给对应围栏。普通 `html` 只显示源码。修改自定义演示时交付完整替换版本，保留用户未要求改变的功能。
 
 ### 接着用户的选择回答

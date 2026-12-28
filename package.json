@@ -1,6 +1,6 @@
 {
   "name": "@wuyuan/dsh-widget",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "在 DeepSeek Harness 对话里操作曲线、思维导图、流水线、排队模拟、引脚图和三维演示，调参后带着读数继续提问。",
   "repository": {
     "type": "git",
@@ -46,7 +46,7 @@
     "typecheck": "tsc --noEmit"
   },
   "engines": {
-    "dsh": "^0.2.2-rc.1 || ^0.3.0-rc.1",
+    "dsh": "^0.2.2-rc.1 || ^0.3.0-rc.1 || ^0.4.0-rc.1",
     "node": ">=20"
   },
   "keywords": [
